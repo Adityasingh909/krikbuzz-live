@@ -4,6 +4,7 @@ const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MATCH_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
 const NON_NEGATIVE_INT_REGEX = /^\d+$/;
 const MAX_PG_INT4 = 2147483647;
+const VALID_SIMULATE_ACTIONS = new Set(['start', 'stop', 'status']);
 
 function normalizeObjectBody(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -148,10 +149,53 @@ function validateBallsSinceQuery(req) {
   return null;
 }
 
+function validateSimulateBody(req) {
+  if (req.body === undefined) {
+    req.validatedSimulate = { action: 'start' };
+    return null;
+  }
+
+  const body = normalizeObjectBody(req.body);
+  if (!body) {
+    return { field: 'body', message: 'Request body must be a JSON object' };
+  }
+
+  const action =
+    body.action === undefined
+      ? 'start'
+      : String(body.action).trim().toLowerCase();
+
+  if (!VALID_SIMULATE_ACTIONS.has(action)) {
+    return {
+      field: 'action',
+      message: 'Invalid action. Allowed: start, stop, status',
+    };
+  }
+
+  let intervalMs;
+  if (body.intervalMs !== undefined) {
+    if (
+      !Number.isInteger(body.intervalMs) ||
+      body.intervalMs < 100 ||
+      body.intervalMs > 60000
+    ) {
+      return {
+        field: 'intervalMs',
+        message: 'intervalMs must be an integer between 100 and 60000',
+      };
+    }
+    intervalMs = body.intervalMs;
+  }
+
+  req.validatedSimulate = { action, intervalMs };
+  return null;
+}
+
 module.exports = {
   validateRequest,
   validateSignupBody,
   validateLoginBody,
   validateMatchIdParam,
   validateBallsSinceQuery,
+  validateSimulateBody,
 };
