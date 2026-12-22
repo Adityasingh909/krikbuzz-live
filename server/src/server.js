@@ -5,9 +5,18 @@ const {
   checkDatabaseConnection,
   disconnectDatabase,
 } = require('./config/prisma');
+const {
+  resumeDemoSimulator,
+  stopAllSimulators,
+} = require('./simulator/matchSimulator');
+const {
+  attachWebSocketHub,
+  closeWebSocketHub,
+} = require('./websocket/wsHub');
 
-// Create an explicit Node HTTP server so `ws` can attach to the same port later.
+// Create an explicit Node HTTP server so `ws` shares the exact same port.
 const server = http.createServer(app);
+attachWebSocketHub(server);
 
 let isStarting = false;
 let isShuttingDown = false;
@@ -55,6 +64,8 @@ server.on('error', async (error) => {
     console.error('[Server] Unexpected HTTP server error:', error.message);
   }
 
+  await stopAllSimulators();
+  await closeWebSocketHub();
   await disconnectDatabase();
   process.exit(1);
 });
@@ -65,9 +76,12 @@ async function startServer() {
   }
   isStarting = true;
 
+  let dbConnected = false;
+
   try {
     const dbStatus = await checkDatabaseConnection();
     if (dbStatus.connected) {
+      dbConnected = true;
       console.log('[DB] PostgreSQL connected via Prisma ORM.');
     } else {
       console.log(
@@ -80,10 +94,20 @@ async function startServer() {
     );
   }
 
-  server.listen(env.port, () => {
+  server.listen(env.port, async () => {
     console.log(
       `[Server] Krikbuzz Live API listening on http://localhost:${env.port} (${env.nodeEnv})`
     );
+
+    if (dbConnected && env.simulatorEnabled) {
+      try {
+        await resumeDemoSimulator();
+      } catch (error) {
+        console.warn(
+          `[Simulator] Auto-start skipped due to error: ${error.message}`
+        );
+      }
+    }
   });
 }
 
@@ -93,6 +117,9 @@ async function shutdown(signal) {
   }
   isShuttingDown = true;
   console.log(`[Server] Received ${signal}. Shutting down gracefully...`);
+
+  await stopAllSimulators();
+  await closeWebSocketHub();
 
   if (server.listening) {
     server.close(async () => {

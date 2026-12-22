@@ -15,6 +15,7 @@ const adminEmail = `admin-${runId}@krikbuzz.test`;
 const fanPassword = 'SecurePassword123';
 const adminPassword = 'AdminPassword123';
 const tempMatchId = `test-match-${runId}`;
+const emptyMatchId = `empty-match-${runId}`;
 
 let server;
 let baseUrl;
@@ -59,7 +60,7 @@ after(async () => {
       },
     });
     await prisma.match.deleteMany({
-      where: { id: tempMatchId },
+      where: { id: { in: [tempMatchId, emptyMatchId] } },
     });
   }
 
@@ -350,12 +351,28 @@ describe('Match & Ball APIs', () => {
     assert.equal(invalidRes.status, 400);
   });
 
-  it('GET /api/matches/demo/balls?since=0 returns an empty array when there are no balls', async () => {
-    const res = await requestJson('/api/matches/demo/balls?since=0');
-    assert.equal(res.status, 200);
-    assert.equal(res.body.matchId, 'demo');
-    assert.equal(res.body.since, 0);
-    assert.deepEqual(res.body.balls, []);
+  it('GET /api/matches/:id/balls?since=0 returns an empty array when there are no balls', async () => {
+    await prisma.match.create({
+      data: {
+        id: emptyMatchId,
+        title: 'Empty Match History Test',
+        status: 'UPCOMING',
+        currentInnings: 1,
+      },
+    });
+
+    const emptyRes = await requestJson(
+      `/api/matches/${emptyMatchId}/balls?since=0`
+    );
+    assert.equal(emptyRes.status, 200);
+    assert.equal(emptyRes.body.matchId, emptyMatchId);
+    assert.equal(emptyRes.body.since, 0);
+    assert.deepEqual(emptyRes.body.balls, []);
+
+    const demoRes = await requestJson('/api/matches/demo/balls?since=0');
+    assert.equal(demoRes.status, 200);
+    assert.equal(demoRes.body.matchId, 'demo');
+    assert.ok(Array.isArray(demoRes.body.balls));
   });
 
   it('GET /api/matches/:id/balls returns balls strictly > since ordered by ascending seq', async () => {

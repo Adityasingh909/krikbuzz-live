@@ -46,7 +46,8 @@ describe('Seeded Demo Match Records', () => {
     assert.equal(demoMatch.id, 'demo');
     assert.ok(demoMatch.state, 'Initial MatchState for "demo" must exist');
     assert.equal(demoMatch.state.matchId, 'demo');
-    assert.equal(demoMatch.state.innings, 1);
+    assert.ok(demoMatch.state.innings >= 1);
+    assert.equal(demoMatch.state.innings, demoMatch.currentInnings);
     assert.ok(
       demoMatch.innings.length >= 1,
       'Initial Innings for "demo" must exist'

@@ -9,7 +9,8 @@
     "dev": "nodemon src/server.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate",
-    "db:seed": "node prisma/seed.js"
+    "db:seed": "node prisma/seed.js",
+    "loadtest": "node scripts/wsLoadTest.js"
   },
   "keywords": [],
   "author": "",
