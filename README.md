@@ -2,7 +2,7 @@
 
 A real-time cricket broadcast and match intelligence web application built for **India AI Open Round 2**.
 
-> **Status:** Day 1 Foundation — Monorepo scaffolding, broadcast UI shell (with clearly labelled temporary demo data), Express 5 CommonJS API server with `GET /api/health`, and PostgreSQL + Prisma ORM connectivity setup.
+> **Status:** Day 2 — PostgreSQL schema & migrations, demo match seed script, JWT + bcryptjs authentication (`signup`, `login`, `me`), RBAC authorization (`FAN`, `ADMIN`), and PostgreSQL match/ball REST APIs.
 
 ---
 
@@ -38,7 +38,9 @@ krikbuzz-live/
 │       ├── app.js           # Express application setup
 │       └── server.js        # HTTP server bootstrap & graceful shutdown
 ├── docs/
-│   └── ARCHITECTURE.md      # Initial system architecture documentation
+│   ├── ARCHITECTURE.md      # System architecture documentation
+│   ├── DATABASE.md          # PostgreSQL schema, migrations, and seeding
+│   └── API.md               # REST API endpoints, auth, and responses
 ├── DEVELOPMENT_LOG.md       # Day-by-day engineering log
 └── README.md
 ```
@@ -85,12 +87,23 @@ Required variables in `server/.env`:
 - `PORT` — Backend HTTP port (defaults to `5000`)
 - `CLIENT_URL` — Allowed frontend origin for CORS (defaults to `http://localhost:5173`)
 
-### 3. Generate Prisma Client
+### 3. Apply Prisma Migrations, Generate Client & Seed Database
 
 ```bash
 cd server
+npx prisma migrate dev
 npx prisma generate
+npm run db:seed
 ```
+
+### 4. Run Automated Backend Tests
+
+```bash
+cd server
+npm test
+```
+
+See [docs/DATABASE.md](docs/DATABASE.md) and [docs/API.md](docs/API.md) for schema and endpoint details.
 
 ---
 

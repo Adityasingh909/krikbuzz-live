@@ -40,3 +40,37 @@ Verified local toolchain before creating the monorepo:
 - `server`: `npx prisma validate` and `npx prisma generate` succeeded.
 - PostgreSQL connectivity: Created local `krikbuzz_live` database and verified `SELECT 1` via Prisma ORM (`{"configured":true,"connected":true}`).
 - Dev servers & `/api/health`: Confirmed port `5000` is currently held by macOS `ControlCenter` (AirTunes/AirPlay Receiver) and port `5173` by an existing local Node process; verified Krikbuzz Live backend (`PORT=5055` with DB and `PORT=5056` without `DATABASE_URL`) returned `HTTP 200 {"status":"ok"}` with expected CORS/Helmet headers, `404` handler returned `{"error":"Route not found: GET /api/missing"}`, and Vite dev server (`--port 5175`) served HTTP 200.
+
+
+---
+
+## Day 2 — Database Schema, Migrations, Authentication & Match APIs (2026-12-22)
+
+### 1. Pre-Coding Inspection & Blocker Fix
+- Verified PostgreSQL 18.4 running on port `5432`, database `krikbuzz_live`, and role `aditya` connected successfully via Prisma ORM (`Runtime Prisma check: {"configured":true,"connected":true}`).
+- Resolved PostgreSQL 18 schema permission blocker on `krikbuzz_live` (`ERROR: permission denied for schema public`) by granting `USAGE, CREATE` on schema `public` to `aditya`.
+- Hardened `dotenv` loading paths in `server/src/config/env.js` and `server/prisma.config.js`, added idle `pg.Pool` error logging in `server/src/config/prisma.js`, and added `EADDRINUSE` / double-start handling in `server/src/server.js`.
+
+### 2. Database Schema, Migration & Seed
+- Designed `server/prisma/schema.prisma` with enums (`UserRole`, `MatchStatus`, `InningsStatus`, `AICommentaryStatus`) and models:
+  - `User`, `Match`, `MatchState`, `Innings`, `Ball`, `Prediction`, `ChatMessage`, `AICommentary`
+  - Added unique constraints (`User.email`, `Innings(matchId, inningsNumber)`, `Ball(matchId, seq)`, `Prediction(userId, matchId, innings, over)`, `AICommentary.ballId`), foreign keys with `ON DELETE CASCADE`, and query indexes.
+- Created and applied migration `20261222170111_init_core_schema`.
+- Created idempotent `server/prisma/seed.js` (`npm run db:seed`) seeding match `demo`, initial `MatchState`, and initial `Innings` (with optional env-driven `ADMIN` seed and no hardcoded credentials).
+
+### 3. Authentication, Authorization & Match APIs
+- Added `AppError` (`server/src/utils/AppError.js`) and JWT utilities (`server/src/utils/jwt.js`).
+- Implemented middleware: `authenticate`, `authorizeRole` (`server/src/middleware/auth.js`), `validateRequest` (`server/src/middleware/validateRequest.js`), and expanded `errorHandler` (`server/src/middleware/errorHandler.js`).
+- Implemented auth endpoints: `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, and `GET /api/auth/admin-check` (`server/src/services/authService.js`, `server/src/controllers/authController.js`, `server/src/routes/authRoutes.js`).
+- Implemented PostgreSQL-backed match endpoints: `GET /api/matches`, `GET /api/matches/:id`, and `GET /api/matches/:id/balls?since=0` (`server/src/services/matchService.js`, `server/src/controllers/matchController.js`, `server/src/routes/matchRoutes.js`).
+
+### 4. Documentation & Automated Testing
+- Added `docs/DATABASE.md`, `docs/API.md`, and updated `README.md`.
+- Added integration test suite `server/tests/day2.test.js` (`npm test`) covering 18 tests across 4 suites (Day 1 health, signup/login/hashing/validation/duplicate/role escalation, JWT & `FAN`/`ADMIN` authorization, and match/ball queries) — all 18 passing with 0 failures.
+
+### 5. Day 2 Final Audit & Hardening
+- Consolidated duplicate `requirePrisma()` helpers into `requirePrismaClient()` in `server/src/config/prisma.js`.
+- Pinned JWT signing and verification to `HS256` in `server/src/utils/jwt.js` and handled `NotBeforeError` + `env.nodeEnv` consistently in `server/src/middleware/errorHandler.js`.
+- Hardened `validateRequest.js`: enforced PostgreSQL 32-bit integer bounds (`<= 2147483647`) and non-array check on `?since`, bounded email length (`<= 254`), and rejected non-object JSON payloads with `400`.
+- Added explicit `express.json({ limit: '100kb' })` payload limit in `server/src/app.js`.
+- Expanded `server/tests/day2.test.js` with edge-case tests for nonexistent-email login (`401`), wrong-secret JWT (`401`), malformed/non-object JSON (`400`), `?since` INT4 overflow & duplicate-param rejection (`400`), and missing-match ball history (`404`).
