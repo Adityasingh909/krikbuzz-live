@@ -1,12 +1,23 @@
 const AppError = require('../utils/AppError');
 const { requirePrismaClient } = require('../config/prisma');
+const { formatMatchState } = require('./scoringService');
+
+function withFormattedState(match) {
+  if (!match) {
+    return match;
+  }
+  return {
+    ...match,
+    state: formatMatchState(match.state),
+  };
+}
 
 /**
  * Lists all matches with current authoritative state and innings metadata.
  */
 async function listMatches() {
   const prisma = requirePrismaClient();
-  return prisma.match.findMany({
+  const matches = await prisma.match.findMany({
     orderBy: { createdAt: 'desc' },
     include: {
       state: true,
@@ -15,6 +26,8 @@ async function listMatches() {
       },
     },
   });
+
+  return matches.map(withFormattedState);
 }
 
 /**
@@ -36,7 +49,7 @@ async function getMatchById(matchId) {
     throw new AppError(`Match "${matchId}" not found`, 404);
   }
 
-  return match;
+  return withFormattedState(match);
 }
 
 /**
