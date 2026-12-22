@@ -5,3 +5,150 @@ generator client {
 datasource db {
   provider = "postgresql"
 }
+
+enum UserRole {
+  FAN
+  ADMIN
+}
+
+enum MatchStatus {
+  UPCOMING
+  LIVE
+  INNINGS_BREAK
+  COMPLETED
+}
+
+enum InningsStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum AICommentaryStatus {
+  PENDING
+  READY
+  FAILED
+}
+
+model User {
+  id           String        @id @default(uuid())
+  name         String
+  email        String        @unique
+  passwordHash String
+  role         UserRole      @default(FAN)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  predictions  Prediction[]
+  chatMessages ChatMessage[]
+
+  @@index([role])
+}
+
+model Match {
+  id             String        @id @default(uuid())
+  title          String
+  status         MatchStatus   @default(UPCOMING)
+  currentInnings Int           @default(1)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  state          MatchState?
+  innings        Innings[]
+  balls          Ball[]
+  predictions    Prediction[]
+  chatMessages   ChatMessage[]
+
+  @@index([status])
+}
+
+model MatchState {
+  matchId    String   @id
+  innings    Int      @default(1)
+  totalRuns  Int      @default(0)
+  wickets    Int      @default(0)
+  legalBalls Int      @default(0)
+  runRate    Float    @default(0)
+  updatedAt  DateTime @updatedAt
+
+  match      Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+}
+
+model Innings {
+  id            String        @id @default(uuid())
+  matchId       String
+  inningsNumber Int
+  battingTeam   String
+  bowlingTeam   String
+  status        InningsStatus @default(IN_PROGRESS)
+
+  match         Match         @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([matchId, inningsNumber])
+  @@index([matchId])
+}
+
+model Ball {
+  id           String        @id @default(uuid())
+  matchId      String
+  innings      Int
+  seq          Int
+  overNumber   Int
+  delivery     Int
+  batterRuns   Int           @default(0)
+  extras       Int           @default(0)
+  extraType    String?
+  totalRuns    Int
+  legal        Boolean       @default(true)
+  wicket       Boolean       @default(false)
+  wicketType   String?
+  createdAt    DateTime      @default(now())
+
+  match        Match         @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  aiCommentary AICommentary?
+
+  @@unique([matchId, seq])
+  @@index([matchId, innings, seq])
+}
+
+model Prediction {
+  id        String   @id @default(uuid())
+  userId    String
+  matchId   String
+  innings   Int
+  over      Int
+  bucket    String
+  points    Int      @default(0)
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, matchId, innings, over])
+  @@index([matchId, innings, over])
+  @@index([userId])
+}
+
+model ChatMessage {
+  id        String   @id @default(uuid())
+  userId    String
+  matchId   String
+  text      String
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+
+  @@index([matchId, createdAt])
+  @@index([userId])
+}
+
+model AICommentary {
+  id        String             @id @default(uuid())
+  ballId    String             @unique
+  content   String
+  status    AICommentaryStatus @default(PENDING)
+  createdAt DateTime           @default(now())
+
+  ball      Ball               @relation(fields: [ballId], references: [id], onDelete: Cascade)
+}

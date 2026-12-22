@@ -2,6 +2,7 @@ const { Pool } = require('pg');
 const { PrismaPg } = require('@prisma/adapter-pg');
 const { PrismaClient } = require('@prisma/client');
 const env = require('./env');
+const AppError = require('../utils/AppError');
 
 let pool = null;
 let prisma = null;
@@ -17,11 +18,25 @@ function getPrismaClient() {
 
   if (!prisma) {
     pool = new Pool({ connectionString: env.databaseUrl });
+    pool.on('error', (err) => {
+      console.error('[DB] Unexpected PostgreSQL pool error:', err.message);
+    });
     const adapter = new PrismaPg(pool);
     prisma = new PrismaClient({ adapter });
   }
 
   return prisma;
+}
+
+/**
+ * Returns the initialized PrismaClient or throws a 500 AppError if unconfigured.
+ */
+function requirePrismaClient() {
+  const client = getPrismaClient();
+  if (!client) {
+    throw new AppError('Database is not configured', 500);
+  }
+  return client;
 }
 
 /**
@@ -53,6 +68,7 @@ async function disconnectDatabase() {
 
 module.exports = {
   getPrismaClient,
+  requirePrismaClient,
   checkDatabaseConnection,
   disconnectDatabase,
 };
