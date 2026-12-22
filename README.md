@@ -2,16 +2,16 @@
 
 A real-time cricket broadcast and match intelligence web application built for **India AI Open Round 2**.
 
-> **Status:** Day 2 — PostgreSQL schema & migrations, demo match seed script, JWT + bcryptjs authentication (`signup`, `login`, `me`), RBAC authorization (`FAN`, `ADMIN`), and PostgreSQL match/ball REST APIs.
+> **Status:** Day 3 Complete — PostgreSQL transactional cricket scoring engine, automatic demo match simulator, shared HTTP + native `ws` WebSocket broadcast hub with sequence replay & live handoff recovery, 50-client load verification, and real-time React Match Centre.
 
 ---
 
 ## Tech Stack
 
-- **Frontend:** React 19, Vite, JavaScript, Tailwind CSS v4 (`@tailwindcss/vite`), React Router, Axios, Lucide React
-- **Backend:** Node.js, Express 5 (CommonJS), `http.createServer(app)`, Helmet, CORS, dotenv, `ws` (planned WebSocket server)
-- **Database:** PostgreSQL, Prisma ORM (`prisma` + `@prisma/client` + `@prisma/adapter-pg`), `pg`
-- **Upcoming:** Native WebSocket match simulator, JWT authentication (`bcryptjs` + `jsonwebtoken`), Gemini AI match insights
+- **Frontend:** React 19, Vite 8, JavaScript, Tailwind CSS v4 (`@tailwindcss/vite`), React Router v7, Axios, Lucide React, Native browser WebSocket API
+- **Backend:** Node.js (`v26.12.0`), Express 5 (CommonJS), `http.createServer(app)`, Helmet, CORS, dotenv, Native WebSocket (`ws`), JWT (`jsonwebtoken`), `bcryptjs`
+- **Database:** PostgreSQL (`18.4`), Prisma ORM (`prisma` + `@prisma/client` + `@prisma/adapter-pg`), `pg`
+- **Upcoming (Day 4):** Gemini AI live ball commentary (`server/src/ai/`) and fan prediction/chat workflows
 
 ---
 
@@ -19,29 +19,47 @@ A real-time cricket broadcast and match intelligence web application built for *
 
 ```text
 krikbuzz-live/
-├── client/                  # React + Vite + Tailwind CSS frontend
-├── server/                  # Node.js + Express 5 (CommonJS) + Prisma backend
-│   ├── prisma/
-│   │   └── schema.prisma    # PostgreSQL Prisma schema
-│   ├── prisma.config.js     # CommonJS Prisma CLI configuration
-│   ├── .env.example         # Environment variable template
+├── client/                              # React + Vite + Tailwind CSS v4 frontend
+│   ├── .env.example                     # Frontend API/WS URL template
 │   └── src/
-│       ├── config/          # Environment & Prisma client setup
-│       ├── controllers/     # Route request handlers
-│       ├── middleware/      # Express error & 404 middleware
-│       ├── routes/          # API route definitions
-│       ├── services/        # Business logic (upcoming)
-│       ├── websocket/       # Native ws handlers (upcoming)
-│       ├── simulator/       # Live match simulator (upcoming)
-│       ├── ai/              # Gemini API integration (upcoming)
-│       ├── utils/           # Shared backend helpers (upcoming)
-│       ├── app.js           # Express application setup
-│       └── server.js        # HTTP server bootstrap & graceful shutdown
+│       ├── components/                  # Navbar, Layout, LiveBadge, BallBadge
+│       ├── hooks/
+│       │   └── useMatchSocket.js        # REST hydration + WS replay/reconnect hook
+│       ├── pages/                       # HomePage, MatchCentrePage, LoginPage, SignupPage
+│       ├── services/
+│       │   └── api.js                   # Axios client, auth storage, WS URL builder
+│       └── utils/
+│           ├── scoreboardState.js       # Scoreboard state projection & dedup/gap logic
+│           └── scoreboardState.test.js  # Frontend unit tests
+├── server/                              # Node.js + Express 5 (CommonJS) + Prisma backend
+│   ├── .env.example                     # Backend environment variable template
+│   ├── prisma/
+│   │   ├── migrations/                  # Prisma PostgreSQL migrations
+│   │   ├── schema.prisma                # PostgreSQL database schema
+│   │   └── seed.js                      # Idempotent demo match + optional ADMIN seeder
+│   ├── prisma.config.js                 # CommonJS Prisma CLI configuration
+│   ├── scripts/
+│   │   └── wsLoadTest.js                # 50-client WebSocket load & latency test runner
+│   ├── src/
+│   │   ├── config/                      # env.js (dotenv) & prisma.js (pg.Pool + PrismaPg)
+│   │   ├── controllers/                 # healthController, authController, matchController
+│   │   ├── middleware/                  # authenticate, authorizeRole, validateRequest, errorHandler
+│   │   ├── routes/                      # healthRoutes, authRoutes, matchRoutes
+│   │   ├── services/                    # authService, matchService, scoringService
+│   │   ├── simulator/                   # MatchSimulatorManager (automatic & admin-controlled)
+│   │   ├── websocket/                   # WebSocketHub (/ws?matchId=...&since=...)
+│   │   ├── ai/                          # Reserved module for Day 4 Gemini commentary
+│   │   ├── utils/                       # AppError, jwt
+│   │   ├── app.js                       # Express 5 application configuration
+│   │   └── server.js                    # http.createServer(app) + WS + Simulator lifecycle
+│   └── tests/                           # Automated Node test suites (62 tests / 14 suites)
 ├── docs/
-│   ├── ARCHITECTURE.md      # System architecture documentation
-│   ├── DATABASE.md          # PostgreSQL schema, migrations, and seeding
-│   └── API.md               # REST API endpoints, auth, and responses
-├── DEVELOPMENT_LOG.md       # Day-by-day engineering log
+│   ├── ARCHITECTURE.md                  # End-to-end Day 3 system & real-time architecture
+│   ├── DATABASE.md                      # PostgreSQL schema, ERD, indexes, and verification SQL
+│   ├── API.md                           # REST API & WebSocket protocol specification
+│   ├── TESTING.md                       # Test suites, browser UI checks, and commands
+│   └── PERFORMANCE.md                   # 50-client WebSocket load test & latency report
+├── DEVELOPMENT_LOG.md                   # Day-by-day engineering log
 └── README.md
 ```
 
@@ -58,7 +76,7 @@ krikbuzz-live/
 
 ## Installation & Local Setup
 
-### 1. Clone and install dependencies
+### 1. Install dependencies
 
 ```bash
 # Install frontend dependencies
@@ -70,7 +88,7 @@ cd ../server
 npm install
 ```
 
-### 2. Configure backend environment variables
+### 2. Configure environment variables
 
 Copy `server/.env.example` to `server/.env` and fill in your local PostgreSQL connection string and secrets:
 
@@ -80,12 +98,19 @@ cp .env.example .env
 ```
 
 Required variables in `server/.env`:
-
 - `DATABASE_URL` — PostgreSQL connection string (e.g., `postgresql://<user>@localhost:5432/krikbuzz_live`)
-- `JWT_SECRET` — Secret key for signing JWT auth tokens
-- `GEMINI_API_KEY` — Google Gemini API key (for upcoming AI features)
-- `PORT` — Backend HTTP port (defaults to `5000`)
-- `CLIENT_URL` — Allowed frontend origin for CORS (defaults to `http://localhost:5173`)
+- `JWT_SECRET` — Secret key for signing `HS256` JWT tokens
+- `GEMINI_API_KEY` — Google Gemini API key (for upcoming Day 4 AI features)
+- `PORT` — Backend HTTP/WS port (defaults to `5000`; use `5001` on macOS if AirPlay Receiver uses `5000`)
+- `CLIENT_URL` — Allowed frontend origin(s) for CORS (comma-separated, defaults to `http://localhost:5173`)
+
+Optional runtime tuning variables (defaulted in [`server/src/config/env.js`](server/src/config/env.js)):
+- `SIMULATOR_ENABLED` (default `true`), `SIMULATOR_INTERVAL_MS` (default `3000`)
+- `WS_HEARTBEAT_INTERVAL_MS` (default `30000`), `WS_MAX_CONNECTIONS` (default `500`), `WS_MAX_CONNECTIONS_PER_MATCH` (default `200`), `WS_REPLAY_BATCH_SIZE` (default `100`), `WS_MAX_BUFFERED_BYTES` (default `1048576`)
+
+Optional frontend environment overrides (`client/.env` from `client/.env.example`):
+- `VITE_API_URL` (default `http://localhost:5000/api`)
+- `VITE_WS_URL` (optional; derived automatically from `VITE_API_URL` when unset)
 
 ### 3. Apply Prisma Migrations, Generate Client & Seed Database
 
@@ -96,27 +121,20 @@ npx prisma generate
 npm run db:seed
 ```
 
-### 4. Run Automated Backend Tests
-
-```bash
-cd server
-npm test
-```
-
-See [docs/DATABASE.md](docs/DATABASE.md) and [docs/API.md](docs/API.md) for schema and endpoint details.
-
 ---
 
 ## Running the Project
 
-### Start the Backend (Port 5000)
+### Start the Backend (HTTP + WebSocket Server)
 
 ```bash
 cd server
 npm run dev
 ```
 
-> **macOS Note:** On macOS, **AirPlay Receiver** (`ControlCenter`) often listens on port `5000` by default. If you see `EADDRINUSE` on `:5000` or `403 AirTunes`, either disable AirPlay Receiver in macOS System Settings or set `PORT=5001` in `server/.env` (and `VITE_API_URL=http://localhost:5001/api` in `client/.env`).
+On startup with PostgreSQL connected and `SIMULATOR_ENABLED` enabled, the backend automatically resumes simulation on match `demo`.
+
+> **macOS Port Note:** On macOS, **AirPlay Receiver** (`ControlCenter`) often listens on port `5000`. In Chromium browsers, port `5060` is also blocked as `net::ERR_UNSAFE_PORT`. Use `PORT=5001` in `server/.env` and `VITE_API_URL=http://localhost:5001/api` in `client/.env` when port `5000` is occupied.
 
 Verify the health endpoint:
 
@@ -125,18 +143,33 @@ curl http://localhost:5000/api/health
 # Expected: {"status":"ok"}
 ```
 
-### Start the Frontend (Port 5173)
+### Start the Frontend
 
 ```bash
 cd client
 npm run dev
 ```
 
-Open `http://localhost:5173` in your browser.
+Open the Vite URL in your browser (default `http://localhost:5173`), sign up or sign in to obtain a fan JWT, and open `/matches` for live WebSocket streaming.
 
-### Production Build (Frontend)
+---
+
+## Verification & Documentation
 
 ```bash
-cd client
-npm run build
+# Backend unit & integration tests (62 tests across 14 suites)
+cd server && npm test
+
+# Backend 50-client WebSocket load test
+cd server && LOAD_TEST_PORT=5059 npm run loadtest
+
+# Frontend lint, unit tests, and production build
+cd client && npm run lint && node --test src/utils/scoreboardState.test.js && npm run build
 ```
+
+See:
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system components, scoring transactions, simulator, and replay handoff
+- [docs/DATABASE.md](docs/DATABASE.md) — PostgreSQL schema, ERD, constraints, and indexes
+- [docs/API.md](docs/API.md) — REST endpoints and `/ws` WebSocket specification
+- [docs/TESTING.md](docs/TESTING.md) — complete automated and live browser test verification
+- [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — 50-client load test benchmark and latency percentiles

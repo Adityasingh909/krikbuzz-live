@@ -74,3 +74,39 @@ Verified local toolchain before creating the monorepo:
 - Hardened `validateRequest.js`: enforced PostgreSQL 32-bit integer bounds (`<= 2147483647`) and non-array check on `?since`, bounded email length (`<= 254`), and rejected non-object JSON payloads with `400`.
 - Added explicit `express.json({ limit: '100kb' })` payload limit in `server/src/app.js`.
 - Expanded `server/tests/day2.test.js` with edge-case tests for nonexistent-email login (`401`), wrong-secret JWT (`401`), malformed/non-object JSON (`400`), `?since` INT4 overflow & duplicate-param rejection (`400`), and missing-match ball history (`404`).
+
+---
+
+## Day 3 — Cricket Engine, Simulator, WebSockets, Replay Recovery, Load Test, Live Frontend & Audit (2026-12-22 / 2026-12-23)
+
+### 1. Transactional Cricket Scoring Engine (`server/src/services/scoringService.js`)
+- Implemented cricket delivery normalization and pure scoreboard calculation helpers (`isLegalDelivery`, `calculateDeliveryTotal`, `calculateOvers`, `calculateRunRate`, `normalizeDelivery`, `updateScore`, `formatMatchState`).
+- Enforced cricket laws across dot balls, `1–6` runs, `WIDE` (`batterRuns = 0`, `extras >= 1`, illegal), `NO_BALL` (`extras >= 1`, illegal, optional `batterRuns`), `BYE`/`LEG_BYE` (`batterRuns = 0`, `extras >= 1`, legal), and wickets (preserving delivery legality).
+- Implemented `applyDeliveryInTransaction` / `recordDelivery` and `startNextInnings` using `prisma.$transaction` with PostgreSQL `FOR UPDATE` row locks on `Match` and `MatchState` to allocate monotonic `seq` numbers safely and persist `Ball` + `MatchState` atomically.
+- Verified with `server/tests/scoring.test.js` (including `[1, 4, wide, 0, 6, wicket, 2]` -> `14/1`, `6` legal balls, `1.0` overs, rollback on failure, and concurrent write ordering).
+
+### 2. Automatic & Admin-Controlled Match Simulator (`server/src/simulator/matchSimulator.js`)
+- Built `MatchSimulatorManager` using recursive `setTimeout` scheduling (`running`, `inFlight`, `pendingStarts` concurrency guards) generating realistic cricket deliveries at configurable intervals (default `3000 ms` via `SIMULATOR_INTERVAL_MS`).
+- Integrated startup auto-resume (`resumeDemoSimulator()` in `server/src/server.js`) and graceful shutdown (`stopAllSimulators()`), plus `INNINGS_BREAK` transitions, `COMPLETED` exhibition rollover on `demo`, and exponential backoff retry on transient DB failures.
+- Exposed `POST /api/matches/:id/simulate` guarded by `authenticate`, `authorizeRole('ADMIN')`, and `validateSimulateBody`.
+- Verified with `server/tests/simulator.test.js` (`3s` delivery cadence, restart continuity, DB error recovery, no duplicate loops, and RBAC `401`/`403`/`200`).
+
+### 3. Native WebSocket Hub & Reliable Replay/Live Handoff (`server/src/websocket/wsHub.js`)
+- Attached `WebSocketHub` directly to `http.createServer(app)` at `/ws?matchId=<id>&since=<seq>`.
+- Added HTTP upgrade validation (`matchId`, 32-bit `since`, PostgreSQL match existence), HS256 JWT authentication via `Authorization: Bearer` or `krikbuzz-auth` subprotocol (without echoing tokens), connection limits, slow-client backpressure checks, `ping`/`pong` heartbeats (`30s` default), and `1001` close frames on server shutdown.
+- Implemented zero-loss replay/live handoff (`replayAndHandoff`): immediate socket registration in buffering mode -> PostgreSQL `MAX(seq)` high-water mark -> paginated replay (`since < seq <= highWaterMark`) -> synchronous buffer flush (`seq > highWaterMark`) -> `lastSentSeq` deduplication.
+- Verified with `server/tests/websocket.test.js` and `server/tests/replay.test.js` (including replay/live race-condition test, disconnect mid-replay, server restart recovery, and duplicate/out-of-order suppression).
+
+### 4. 50-Client WebSocket Load Testing (`server/scripts/wsLoadTest.js`)
+- Implemented real-backend load harness measuring commit-to-client delivery latency via `process.hrtime.bigint()`, connection rate, missing/duplicate/ordering counts, slow TCP consumer isolation, and `SIGTERM` shutdown behavior across 7 scenarios.
+- Executed `LOAD_TEST_PORT=5059 npm run loadtest` (`100%` connection success across 10/25/50 clients and 50 simultaneous reconnects, `0` missing, `0` duplicates, `0` ordering errors; `p50` `0.805 ms`, `p99` `1.602 ms`, `max` `1.628 ms` at 50 steady clients; `50/50` clean `1001` shutdown in `111 ms`).
+
+### 5. Live React Match Centre Integration (`client/`)
+- Added `client/.env.example`, updated `client/src/services/api.js` (`VITE_WS_URL` / `VITE_API_URL` + `buildMatchWebSocketUrl`), and built `useMatchSocket` (`client/src/hooks/useMatchSocket.js`) + `scoreboardState` helpers (`client/src/utils/scoreboardState.js`).
+- Connected `HomePage.jsx` (`GET /api/matches`) and `MatchCentrePage.jsx` (all 11 broadcast fields and 7 UI states) to PostgreSQL + live `/ws` stream, eliminating reliance on static demo fixtures.
+- Verified `client` lint (`oxlint`: `0` errors/warnings), unit tests (`scoreboardState.test.js`: `3/3`), Vite production build (`dist/`), and live Chromium desktop (`1280x800`) + mobile (`375x812`) verification (`0` console errors, `0` failed requests, `0` duplicate `Seq #`, `0` horizontal overflow).
+
+### 6. Day 3 Final Audit
+- Audited `scoringService`, `matchSimulator`, `wsHub`, REST/auth middleware, `.gitignore`/`.env` hygiene, and `client` state synchronization.
+- Fixed `server/tests/database.test.js` (`innings >= 1` and `=== currentInnings`) so seeded `demo` checks remain valid once live simulation advances `demo` into Innings 2.
+- Documented verified findings and added [`docs/TESTING.md`](docs/TESTING.md), updating [`README.md`](README.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/API.md`](docs/API.md), [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md), and `DEVELOPMENT_LOG.md`.
