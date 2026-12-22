@@ -1,28 +1,47 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Info, Lock, Mail, ArrowRight } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import { ArrowRight, Info, Lock, Mail } from 'lucide-react';
+import { loginUser, setStoredAuth } from '../services/api';
 
 export default function LoginPage() {
+  const navigate = useNavigate();
   const [formData, setFormData] = useState({ email: '', password: '' });
-  const [feedback, setFeedback] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   function handleChange(event) {
     const { name, value } = event.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
-    if (feedback) {
-      setFeedback('');
+    if (error) {
+      setError('');
     }
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
     if (!formData.email.trim() || !formData.password) {
-      setFeedback('Please enter both your email and password.');
+      setError('Please enter both your email and password.');
       return;
     }
-    setFeedback(
-      'Day 1 UI preview: JWT authentication endpoints will be wired in the backend Auth milestone.'
-    );
+
+    setSubmitting(true);
+    setError('');
+    try {
+      const data = await loginUser({
+        email: formData.email.trim(),
+        password: formData.password,
+      });
+      setStoredAuth({ token: data.token, user: data.user });
+      navigate('/matches');
+    } catch (err) {
+      setError(
+        err?.response?.data?.error ||
+          err?.message ||
+          'Login failed. Please verify your credentials.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -36,7 +55,7 @@ export default function LoginPage() {
             Sign In
           </h1>
           <p className="text-sm text-slate-400">
-            Access personalized alerts and live commentary rooms.
+            Sign in to connect to the live WebSocket scoreboard stream.
           </p>
         </div>
 
@@ -85,18 +104,19 @@ export default function LoginPage() {
             </div>
           </div>
 
-          {feedback && (
-            <div className="flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-200">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-              <span>{feedback}</span>
+          {error && (
+            <div className="flex items-start gap-2 rounded-xl border border-rose-400/35 bg-rose-500/10 p-3 text-xs text-rose-200">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+              <span>{error}</span>
             </div>
           )}
 
           <button
             type="submit"
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-bold text-navy-950 transition hover:bg-amber-300"
+            disabled={submitting}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-bold text-navy-950 transition hover:bg-amber-300 disabled:opacity-60"
           >
-            Sign In
+            {submitting ? 'Signing In…' : 'Sign In'}
             <ArrowRight className="h-4 w-4" />
           </button>
         </form>

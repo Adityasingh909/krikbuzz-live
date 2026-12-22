@@ -1,40 +1,64 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, Info, Lock, Mail, User } from 'lucide-react';
+import { setStoredAuth, signupUser } from '../services/api';
 
 export default function SignupPage() {
+  const navigate = useNavigate();
   const [formData, setFormData] = useState({
     name: '',
     email: '',
     password: '',
     confirmPassword: '',
   });
-  const [feedback, setFeedback] = useState('');
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   function handleChange(event) {
     const { name, value } = event.target;
     setFormData((prev) => ({ ...prev, [name]: value }));
-    if (feedback) {
-      setFeedback('');
+    if (error) {
+      setError('');
     }
   }
 
-  function handleSubmit(event) {
+  async function handleSubmit(event) {
     event.preventDefault();
 
     if (!formData.name.trim() || !formData.email.trim() || !formData.password) {
-      setFeedback('Please fill in your name, email, and password.');
+      setError('Please fill in your name, email, and password.');
+      return;
+    }
+
+    if (formData.password.length < 8) {
+      setError('Password must be at least 8 characters.');
       return;
     }
 
     if (formData.password !== formData.confirmPassword) {
-      setFeedback('Passwords do not match.');
+      setError('Passwords do not match.');
       return;
     }
 
-    setFeedback(
-      'Day 1 UI preview: User registration with bcryptjs + PostgreSQL will be wired in the Auth milestone.'
-    );
+    setSubmitting(true);
+    setError('');
+    try {
+      const data = await signupUser({
+        name: formData.name.trim(),
+        email: formData.email.trim(),
+        password: formData.password,
+      });
+      setStoredAuth({ token: data.token, user: data.user });
+      navigate('/matches');
+    } catch (err) {
+      setError(
+        err?.response?.data?.error ||
+          err?.message ||
+          'Signup failed. Please try again.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -48,7 +72,7 @@ export default function SignupPage() {
             Create Account
           </h1>
           <p className="text-sm text-slate-400">
-            Set up your Krikbuzz Live profile for upcoming match alerts.
+            Create your Krikbuzz Live account to stream live ball events.
           </p>
         </div>
 
@@ -113,7 +137,7 @@ export default function SignupPage() {
                 autoComplete="new-password"
                 value={formData.password}
                 onChange={handleChange}
-                placeholder="Create a strong password"
+                placeholder="Minimum 8 characters"
                 className="w-full rounded-xl border border-white/10 bg-navy-950 py-2.5 pr-4 pl-10 text-sm text-white placeholder-slate-500 transition focus:border-amber-400 focus:outline-none"
               />
             </div>
@@ -141,18 +165,19 @@ export default function SignupPage() {
             </div>
           </div>
 
-          {feedback && (
-            <div className="flex items-start gap-2 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 text-xs text-amber-200">
-              <Info className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-              <span>{feedback}</span>
+          {error && (
+            <div className="flex items-start gap-2 rounded-xl border border-rose-400/35 bg-rose-500/10 p-3 text-xs text-rose-200">
+              <Info className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+              <span>{error}</span>
             </div>
           )}
 
           <button
             type="submit"
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-bold text-navy-950 transition hover:bg-amber-300"
+            disabled={submitting}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-amber-400 px-4 py-2.5 text-sm font-bold text-navy-950 transition hover:bg-amber-300 disabled:opacity-60"
           >
-            Create Account
+            {submitting ? 'Creating Account…' : 'Create Account'}
             <ArrowRight className="h-4 w-4" />
           </button>
         </form>

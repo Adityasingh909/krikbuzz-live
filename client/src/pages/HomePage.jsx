@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   Activity,
@@ -8,25 +9,23 @@ import {
   Sparkles,
   Trophy,
 } from 'lucide-react';
-import BallBadge from '../components/BallBadge';
-import DemoBanner from '../components/DemoBanner';
 import LiveBadge from '../components/LiveBadge';
-import { DEMO_MATCHES } from '../data/demoMatches';
+import { fetchMatches } from '../services/api';
 
-const ROADMAP_PILLARS = [
+const PLATFORM_PILLARS = [
   {
     icon: Radio,
     title: 'Real-Time WebSocket Engine',
     description:
-      'Shared HTTP + ws server architecture ready for low-latency ball-by-ball updates.',
-    badge: 'Backend Ready',
+      'Committed deliveries broadcast over a shared HTTP + ws server with automatic sequence replay.',
+    badge: 'Live',
   },
   {
     icon: Cpu,
     title: 'PostgreSQL + Prisma Layer',
     description:
-      'Relational match, scorecard, and user foundations backed by Prisma ORM.',
-    badge: 'Initialized',
+      'Transactional MatchState + Ball persistence with row-level locking and idempotent seeding.',
+    badge: 'Active',
   },
   {
     icon: Sparkles,
@@ -38,12 +37,44 @@ const ROADMAP_PILLARS = [
 ];
 
 export default function HomePage() {
-  const featuredMatch = DEMO_MATCHES[0];
+  const [matches, setMatches] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    fetchMatches()
+      .then((data) => {
+        if (active) {
+          setMatches(Array.isArray(data?.matches) ? data.matches : []);
+          setLoadError('');
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setLoadError('Backend API offline — start the Express server to view live matches.');
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const featuredMatch =
+    matches.find((m) => m.id === 'demo') || matches[0] || null;
+  const featuredInnings =
+    featuredMatch?.innings?.find(
+      (inn) => inn.inningsNumber === featuredMatch.currentInnings
+    ) || featuredMatch?.innings?.[0];
 
   return (
     <div className="space-y-8">
-      <DemoBanner context="Featured scores, ticker cards, and recent ball feeds" />
-
       {/* Broadcast Hero */}
       <section className="relative overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-navy-900 via-navy-800 to-[#060d1f] p-6 shadow-2xl sm:p-8 lg:p-10">
         <div className="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-amber-400/10 blur-3xl" />
@@ -65,15 +96,14 @@ export default function HomePage() {
             </h1>
 
             <p className="max-w-2xl text-sm leading-relaxed text-slate-300 sm:text-base">
-              Krikbuzz Live is a real-time cricket broadcast companion built on a
-              full-stack Node.js, Express 5, PostgreSQL, Prisma, and WebSocket
-              foundation—designed for crisp live scoreboards and upcoming AI
-              match intelligence.
+              Krikbuzz Live is a real-time cricket broadcast companion built on
+              Node.js, Express 5, PostgreSQL, Prisma, and native WebSockets with
+              sequence replay and reliable client recovery.
             </p>
 
             <div className="flex flex-wrap gap-3 pt-1">
               <Link
-                to="/matches"
+                to="/matches/demo"
                 className="inline-flex items-center gap-2 rounded-xl bg-amber-400 px-5 py-2.5 text-sm font-bold text-navy-950 shadow-lg shadow-amber-500/20 transition hover:bg-amber-300"
               >
                 Open Match Centre
@@ -89,157 +119,168 @@ export default function HomePage() {
             </div>
           </div>
 
-          {/* Featured Demo Scoreboard Card */}
+          {/* Authoritative Featured Match Card */}
           <div className="rounded-2xl border border-amber-400/30 bg-navy-950/90 p-5 shadow-xl lg:col-span-5">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3">
-              <div>
-                <p className="text-[11px] font-semibold tracking-wider text-amber-300 uppercase">
-                  Demo Featured Match
-                </p>
-                <p className="text-xs text-slate-400">{featuredMatch.series}</p>
-              </div>
-              <LiveBadge status={featuredMatch.status} />
-            </div>
-
-            <div className="mt-4 space-y-3">
-              <div className="flex items-center justify-between rounded-xl bg-navy-900/90 px-4 py-3 ring-1 ring-emerald-400/20">
-                <div>
-                  <p className="font-display text-lg font-bold text-white">
-                    {featuredMatch.teams.batting.name}
-                  </p>
-                  <p className="text-xs text-emerald-300">Batting</p>
-                </div>
-                <div className="text-right">
-                  <p className="font-display text-2xl font-bold text-white">
-                    {featuredMatch.teams.batting.score}
-                  </p>
-                  <p className="text-xs text-slate-400">
-                    ({featuredMatch.teams.batting.overs} ov)
-                  </p>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between rounded-xl bg-navy-900/50 px-4 py-3 ring-1 ring-white/5">
-                <div>
-                  <p className="font-display text-base font-semibold text-slate-200">
-                    {featuredMatch.teams.bowling.name}
-                  </p>
-                  <p className="text-xs text-slate-400">1st Innings</p>
-                </div>
-                <div className="text-right">
-                  <p className="font-display text-lg font-bold text-slate-200">
-                    {featuredMatch.teams.bowling.score}
-                  </p>
-                  <p className="text-xs text-slate-400">
-                    ({featuredMatch.teams.bowling.overs} ov)
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
-              <p className="text-xs font-medium text-amber-300">
-                {featuredMatch.statusText}
+            {loading ? (
+              <p className="py-8 text-center text-sm text-slate-400">
+                Loading live scoreboard from PostgreSQL…
               </p>
-              <Link
-                to={`/matches/${featuredMatch.id}`}
-                className="text-xs font-semibold text-emerald-300 hover:text-emerald-200"
-              >
-                View Scorecard →
-              </Link>
-            </div>
-
-            <div className="mt-3 flex items-center gap-2 overflow-x-auto pt-1">
-              <span className="text-[11px] font-medium text-slate-400 uppercase">
-                Last 6:
-              </span>
-              {featuredMatch.recentBalls.map((ball, index) => (
-                <BallBadge key={`${ball}-${index}`} ball={ball} />
-              ))}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* Match Strip (Temporary Demo Data) */}
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="font-display text-xl font-bold text-white sm:text-2xl">
-              Match Broadcast Strip
-            </h2>
-            <p className="text-xs text-slate-400 sm:text-sm">
-              Sample multi-format cards using temporary Day 1 demo data.
-            </p>
-          </div>
-          <Link
-            to="/matches"
-            className="inline-flex items-center gap-1.5 text-sm font-semibold text-amber-300 hover:text-amber-200"
-          >
-            All Matches
-            <ArrowRight className="h-4 w-4" />
-          </Link>
-        </div>
-
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {DEMO_MATCHES.map((match) => (
-            <Link
-              key={match.id}
-              to={`/matches/${match.id}`}
-              className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-navy-900 p-5 transition hover:-translate-y-0.5 hover:border-amber-400/40 hover:bg-navy-800/80"
-            >
-              <div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
-                    {match.format} • DEMO
-                  </span>
-                  <LiveBadge status={match.status} />
-                </div>
-
-                <p className="mt-2 truncate text-xs text-slate-400">
-                  {match.series}
+            ) : loadError ? (
+              <div className="space-y-2 py-6 text-center">
+                <p className="text-sm font-semibold text-amber-300">
+                  Live Feed Standby
                 </p>
-
-                <div className="mt-4 space-y-2">
-                  <div className="flex items-baseline justify-between">
-                    <span className="font-display text-base font-bold text-white">
-                      {match.teams.batting.code}
-                    </span>
-                    <span className="font-display text-lg font-bold text-white">
-                      {match.teams.batting.score}{' '}
-                      <span className="text-xs font-normal text-slate-400">
-                        ({match.teams.batting.overs})
-                      </span>
-                    </span>
+                <p className="text-xs text-slate-400">{loadError}</p>
+              </div>
+            ) : featuredMatch ? (
+              <>
+                <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                  <div className="min-w-0 pr-2">
+                    <p className="text-[11px] font-semibold tracking-wider text-amber-300 uppercase">
+                      Featured Match
+                    </p>
+                    <p className="truncate text-xs text-slate-300">
+                      {featuredMatch.title}
+                    </p>
                   </div>
-                  <div className="flex items-baseline justify-between">
-                    <span className="font-display text-base font-semibold text-slate-300">
-                      {match.teams.bowling.code}
-                    </span>
-                    <span className="text-sm font-semibold text-slate-300">
-                      {match.teams.bowling.score}{' '}
-                      <span className="text-xs font-normal text-slate-500">
-                        ({match.teams.bowling.overs})
-                      </span>
-                    </span>
+                  <LiveBadge status={featuredMatch.status} />
+                </div>
+
+                <div className="mt-4 space-y-3">
+                  <div className="flex items-center justify-between rounded-xl bg-navy-900/90 px-4 py-3 ring-1 ring-emerald-400/20">
+                    <div>
+                      <p className="font-display text-lg font-bold text-white">
+                        {featuredInnings?.battingTeam || 'Batting'}
+                      </p>
+                      <p className="text-xs text-emerald-300">
+                        Innings {featuredMatch.state?.innings || featuredMatch.currentInnings}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-display text-2xl font-bold text-white">
+                        {featuredMatch.state?.totalRuns ?? 0}/
+                        {featuredMatch.state?.wickets ?? 0}
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        ({featuredMatch.state?.overs || '0.0'} ov)
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between rounded-xl bg-navy-900/50 px-4 py-3 ring-1 ring-white/5">
+                    <div>
+                      <p className="font-display text-base font-semibold text-slate-200">
+                        {featuredInnings?.bowlingTeam || 'Bowling'}
+                      </p>
+                      <p className="text-xs text-slate-400">Bowling</p>
+                    </div>
+                    <div className="text-right">
+                      <p className="font-display text-base font-bold text-emerald-300">
+                        RR {Number(featuredMatch.state?.runRate || 0).toFixed(2)}
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        {featuredMatch.state?.legalBalls ?? 0} legal balls
+                      </p>
+                    </div>
                   </div>
                 </div>
-              </div>
 
-              <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-3 text-xs">
-                <span className="truncate text-amber-300">
-                  {match.statusText}
-                </span>
-                <Activity className="ml-2 h-4 w-4 shrink-0 text-slate-400 transition group-hover:text-amber-300" />
-              </div>
-            </Link>
-          ))}
+                <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-3">
+                  <span className="text-xs text-slate-400">
+                    PostgreSQL Live State
+                  </span>
+                  <Link
+                    to={`/matches/${featuredMatch.id}`}
+                    className="text-xs font-semibold text-emerald-300 hover:text-emerald-200"
+                  >
+                    Open Live Stream →
+                  </Link>
+                </div>
+              </>
+            ) : (
+              <p className="py-8 text-center text-sm text-slate-400">
+                No matches seeded in PostgreSQL yet.
+              </p>
+            )}
+          </div>
         </div>
       </section>
+
+      {/* Matches List from PostgreSQL */}
+      {matches.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-xl font-bold text-white sm:text-2xl">
+                Active Matches
+              </h2>
+              <p className="text-xs text-slate-400 sm:text-sm">
+                Authoritative match state stored in PostgreSQL.
+              </p>
+            </div>
+            <Link
+              to="/matches/demo"
+              className="inline-flex items-center gap-1.5 text-sm font-semibold text-amber-300 hover:text-amber-200"
+            >
+              Match Centre
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {matches.map((match) => {
+              const inn =
+                match.innings?.find(
+                  (i) => i.inningsNumber === match.currentInnings
+                ) || match.innings?.[0];
+              return (
+                <Link
+                  key={match.id}
+                  to={`/matches/${match.id}`}
+                  className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-navy-900 p-5 transition hover:-translate-y-0.5 hover:border-amber-400/40 hover:bg-navy-800/80"
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="rounded-md bg-white/5 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                        ID: {match.id}
+                      </span>
+                      <LiveBadge status={match.status} />
+                    </div>
+
+                    <p className="mt-2 truncate text-sm font-semibold text-white">
+                      {match.title}
+                    </p>
+
+                    <div className="mt-4 flex items-baseline justify-between">
+                      <span className="font-display text-base font-bold text-slate-200">
+                        {inn?.battingTeam || 'Innings ' + match.currentInnings}
+                      </span>
+                      <span className="font-display text-xl font-bold text-white">
+                        {match.state?.totalRuns ?? 0}/
+                        {match.state?.wickets ?? 0}{' '}
+                        <span className="text-xs font-normal text-slate-400">
+                          ({match.state?.overs || '0.0'})
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-3 text-xs">
+                    <span className="text-amber-300">
+                      RR {Number(match.state?.runRate || 0).toFixed(2)}
+                    </span>
+                    <Activity className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:text-amber-300" />
+                  </div>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Architecture Foundations */}
       <section className="grid gap-4 md:grid-cols-3">
-        {ROADMAP_PILLARS.map((pillar) => {
+        {PLATFORM_PILLARS.map((pillar) => {
           const Icon = pillar.icon;
           return (
             <div

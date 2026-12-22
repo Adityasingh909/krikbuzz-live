@@ -1,18 +1,40 @@
 import { useEffect, useState } from 'react';
 import { Link, NavLink } from 'react-router-dom';
-import { Activity, Menu, Radio, ShieldCheck, Tv, X } from 'lucide-react';
-import { checkBackendHealth } from '../services/api';
+import {
+  Activity,
+  LogOut,
+  Menu,
+  Radio,
+  ShieldCheck,
+  Tv,
+  X,
+} from 'lucide-react';
+import {
+  AUTH_CHANGED_EVENT,
+  checkBackendHealth,
+  clearStoredAuth,
+  getStoredAuth,
+} from '../services/api';
 
-const NAV_LINKS = [
+const PUBLIC_NAV_LINKS = [
   { to: '/', label: 'Home' },
   { to: '/matches', label: 'Match Centre' },
-  { to: '/login', label: 'Login' },
-  { to: '/signup', label: 'Sign Up' },
 ];
 
 export default function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [apiStatus, setApiStatus] = useState('checking');
+  const [authUser, setAuthUser] = useState(() => getStoredAuth().user);
+
+  useEffect(() => {
+    const syncAuth = () => setAuthUser(getStoredAuth().user);
+    window.addEventListener(AUTH_CHANGED_EVENT, syncAuth);
+    window.addEventListener('storage', syncAuth);
+    return () => {
+      window.removeEventListener(AUTH_CHANGED_EVENT, syncAuth);
+      window.removeEventListener('storage', syncAuth);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -66,11 +88,26 @@ export default function Navbar() {
         </Link>
 
         <nav className="hidden items-center gap-1.5 md:flex" aria-label="Primary">
-          {NAV_LINKS.map((item) => (
-            <NavLink key={item.to} to={item.to} className={linkClass} end={item.to === '/'}>
+          {PUBLIC_NAV_LINKS.map((item) => (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              className={linkClass}
+              end={item.to === '/'}
+            >
               {item.label}
             </NavLink>
           ))}
+          {!authUser && (
+            <>
+              <NavLink to="/login" className={linkClass}>
+                Login
+              </NavLink>
+              <NavLink to="/signup" className={linkClass}>
+                Sign Up
+              </NavLink>
+            </>
+          )}
         </nav>
 
         <div className="flex items-center gap-3">
@@ -96,13 +133,29 @@ export default function Navbar() {
             )}
           </div>
 
-          <Link
-            to="/matches"
-            className="hidden items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-400/40 transition hover:bg-emerald-500/25 lg:inline-flex"
-          >
-            <ShieldCheck className="h-3.5 w-3.5" />
-            Live Desk
-          </Link>
+          {authUser ? (
+            <div className="hidden items-center gap-2 md:flex">
+              <span className="rounded-lg border border-white/10 bg-navy-900 px-2.5 py-1 text-xs font-medium text-slate-200">
+                {authUser.name}
+              </span>
+              <button
+                type="button"
+                onClick={clearStoredAuth}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-semibold text-slate-200 transition hover:border-amber-400/40 hover:text-white"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign Out
+              </button>
+            </div>
+          ) : (
+            <Link
+              to="/matches"
+              className="hidden items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-400/40 transition hover:bg-emerald-500/25 lg:inline-flex"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Live Desk
+            </Link>
+          )}
 
           <button
             type="button"
@@ -119,7 +172,7 @@ export default function Navbar() {
       {menuOpen && (
         <div className="border-t border-white/10 bg-navy-900 px-4 py-3 md:hidden">
           <nav className="flex flex-col gap-1.5" aria-label="Mobile navigation">
-            {NAV_LINKS.map((item) => (
+            {PUBLIC_NAV_LINKS.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
@@ -130,6 +183,36 @@ export default function Navbar() {
                 {item.label}
               </NavLink>
             ))}
+            {authUser ? (
+              <button
+                type="button"
+                onClick={() => {
+                  clearStoredAuth();
+                  setMenuOpen(false);
+                }}
+                className="flex items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium text-slate-200 hover:bg-white/5"
+              >
+                <LogOut className="h-4 w-4" />
+                Sign Out ({authUser.name})
+              </button>
+            ) : (
+              <>
+                <NavLink
+                  to="/login"
+                  className={linkClass}
+                  onClick={() => setMenuOpen(false)}
+                >
+                  Login
+                </NavLink>
+                <NavLink
+                  to="/signup"
+                  className={linkClass}
+                  onClick={() => setMenuOpen(false)}
+                >
+                  Sign Up
+                </NavLink>
+              </>
+            )}
           </nav>
         </div>
       )}
