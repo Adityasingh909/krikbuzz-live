@@ -24,16 +24,16 @@
 
 | Area | Status | Evidence / Verification Notes |
 |---|---|---|
-| Health & Auth (`GET /api/health`, `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, `GET /api/auth/admin-check`) | **PASS** | Verified in `server/tests/day2.test.js` (`19/19` tests: bcryptjs hashing, no `passwordHash` leaks, `HS256` JWT validation, role escalation `403`, `FAN`/`ADMIN` RBAC). |
+| Health & Auth (`GET /api/health`, `POST /api/auth/signup`, `POST /api/auth/login`, `GET /api/auth/me`, `GET /api/auth/admin-check`) | **PASS** | Verified in `day2.test.js` (`19/19`) and `authRateLimit.test.js` (`2/2`): bcryptjs hashing, no `passwordHash` leaks, `HS256` JWT validation, role escalation `403`, `FAN`/`ADMIN` RBAC, and separate `login`/`signup` sliding-window rate limiters (`429`). |
 | Match & Ball APIs (`GET /api/matches`, `GET /api/matches/:id`, `GET /api/matches/:id/balls?since=0`) | **PASS** | Verified in `day2.test.js` + `matchService.js` (strict `seq > since`, ascending order, empty array `[]`, INT4 bounds, `aiCommentary` hydration). |
 | Cricket Scoring Engine (`scoringService.js`) | **PASS** | Verified in `server/tests/scoring.test.js` (`15/15` tests: dot/1-6/wide/no-ball/bye/leg-bye/wicket, legal ball rules, run rate = `totalRuns / (legalBalls / 6)`, rollback, concurrent `seq`, innings transition). |
 | Match Simulator & Admin Control (`POST /api/matches/:id/simulate`) | **PASS** | Verified in `server/tests/simulator.test.js` (`7/7` tests: single-loop idempotency, `<= 3s` tick cadence, restart continuity, `ADMIN`-only `401`/`403`/`200`). |
 | Native WebSocket & Replay Handoff (`/ws?matchId=...&since=...`) | **PASS** | Verified in `websocket.test.js` (`7/7`), `replay.test.js` (`7/7`), and 50-client `wsLoadTest.js` (`100%` connected, `0` missing/duplicate/out-of-order, `p99 <= 4.281 ms`). |
 | Predictions & Leaderboard (`POST/GET /api/matches/:id/predictions`, `GET /api/matches/:id/leaderboard`) | **PASS** | Verified in `server/tests/prediction.test.js` (`6/6` tests: `FAN`-only, 1 per user per over, `P2002` + `FOR UPDATE` lock at over start, `10`/`3`/`0` scoring with extras, `scoredAt` idempotency, deterministic leaderboard). |
 | Realtime Fan Chat & Rate Limit (`POST/GET /api/matches/:id/chat`) | **PASS** | Verified in `server/tests/chat.test.js` (`7/7` tests: JWT auth, HTML/script strip, `<= 500` chars, `5 msgs / 10s` sliding window -> `429`, post-commit WS broadcast per `matchId`, chronological cursor pagination). |
-| AI Chat Moderation (`moderationService.js`) | **PARTIAL** | **PASS** in automated mocked tests (`server/tests/moderation.test.js` `6/6`: `422` block, `ALLOW` `201`, prompt injection isolation, `503` fail-closed on timeout/malformed/outage). **PARTIAL** for live Gemini API calls because `GEMINI_API_KEY` is currently empty in local `server/.env` (live requests fail closed with `503`). |
-| AI Ball Commentary (`commentaryService.js`, `commentaryWorker.js`) | **PARTIAL** | **PASS** for durable outbox creation, non-blocking `ball` WS broadcast, retries, restart recovery, and duplicate prevention (`server/tests/commentary.test.js` `6/6`). **PARTIAL** for live Gemini phrasing while `GEMINI_API_KEY` is unset (jobs exhaust `3` attempts and transition to `FAILED`). |
-| Ask the Match (`POST /api/matches/:id/ask`, `askMatchService.js`) | **PARTIAL** | **PASS** for DB retrieval queries (top scorer, runs, wickets, run rate, fours/sixes, previous over), `EMPTY_MATCH`/`MISSING_DATA`/`UNSUPPORTED` refusals, SQL/prompt-injection blocking, `10/min` rate limit, and deterministic fallback (`server/tests/askMatch.test.js` `5/5`). **PARTIAL** for live Gemini phrasing while `GEMINI_API_KEY` is unset. |
+| AI Chat Moderation (`moderationService.js`) | **PASS** | **PASS** in automated mocked tests (`moderation.test.js` `6/6`) AND live Gemini script `testModerationLive.js` (`3/3`: harmless banter `ALLOW`, abusive threat `BLOCK`/`THREAT`, prompt injection `BLOCK`/`PERSONAL_ATTACK` after fixing `httpOptions.timeout >= 10000`). |
+| AI Ball Commentary (`commentaryService.js`, `commentaryWorker.js`) | **PARTIAL** | **PASS** in automated tests (`commentary.test.js` `6/6`, plus deterministic `seq` ordering fix in `claimDueJobs`). Live `testCommentaryLive.js` succeeded on `Four` (`"Crisp shot to the boundary for four!"`), while Google's `gemini-2.5-flash` returned transient `503 UNAVAILABLE` / timeout on subsequent calls. |
+| Ask the Match (`POST /api/matches/:id/ask`, `askMatchService.js`) | **PARTIAL** | **PASS** for DB retrieval queries, `EMPTY_MATCH`/`MISSING_DATA`/`UNSUPPORTED` refusals, SQL/prompt-injection blocking, `10/min` rate limit, and deterministic fallback (`askMatch.test.js` `5/5`). Live Gemini phrasing uses the same `httpOptions.timeout >= 10000` guard and falls back deterministically during transient `503`/timeouts. |
 | Frontend Integration (`client/`) | **PASS** | Verified `oxlint` (`0` warnings, `0` errors across `21` files), `scoreboardState.test.js` (`5/5`), Vite production build (`286 ms`), and Day 4 Chromium E2E across `1440×900`, `768×1024`, and `390×844` (with mocked chat/commentary adapter for empty `GEMINI_API_KEY`). |
 
 ---
@@ -56,8 +56,8 @@ All suites ran cleanly without weakening or skipping any assertions:
 3. **Frontend Production Build (`cd client && npm run build`):**
    - `✓ 2310 modules transformed`, `✓ built in 285ms`.
 4. **Backend Full Suite (`cd server && npm test`):**
-   - `tests 92`, `suites 26`, `pass 92`, `fail 0`, `cancelled 0`, `skipped 0` (`7295.94 ms`).
-   - Covers `database.test.js`, `day2.test.js`, `scoring.test.js`, `simulator.test.js`, `websocket.test.js`, `replay.test.js`, `prediction.test.js`, `chat.test.js`, `moderation.test.js`, `commentary.test.js`, and `askMatch.test.js`.
+   - `tests 94`, `suites 27`, `pass 94`, `fail 0`, `cancelled 0`, `skipped 0` (`6889.50 ms`).
+   - Covers `database.test.js`, `day2.test.js`, `authRateLimit.test.js`, `scoring.test.js`, `simulator.test.js`, `websocket.test.js`, `replay.test.js`, `prediction.test.js`, `chat.test.js`, `moderation.test.js`, `commentary.test.js`, and `askMatch.test.js`.
 5. **Failed Tests:** `0` failures.
 
 ---
@@ -69,9 +69,9 @@ All suites ran cleanly without weakening or skipping any assertions:
   - `HS256` JWT algorithm pinned on sign and verify; `passwordHash` excluded across auth, leaderboard, and chat payloads.
   - `helmet()`, explicit CORS origin whitelist (`CLIENT_URL`), `100kb` JSON body limit, parameterized Prisma/`$queryRaw` queries, fail-closed AI moderation (`503`), and `validateAnswerAgainstFacts` numeric/entity guard on Ask-the-Match.
 - **Identified Security Risks:**
-  1. **Missing Auth Rate Limiting (Medium):** `POST /api/auth/login` and `POST /api/auth/signup` do not currently apply rate limiting, leaving them exposed to credential-stuffing or bcrypt CPU-exhaustion bursts (`bcryptjs` cost `10`).
-  2. **Single-Instance Rate-Limit Store (Medium):** `InMemorySlidingWindowStore` is scoped to one Node process; multi-instance horizontal scaling would allow per-instance rate-limit multiplication.
-  3. **Production Error Stack Hygiene (Good, verify `NODE_ENV=production`):** `errorHandler.js` suppresses `5xx` messages only when `NODE_ENV === 'production'`.
+  1. **Single-Instance Rate-Limit Store (Medium):** `InMemorySlidingWindowStore` (used by `/auth/login`, `/auth/signup`, `/chat`, and `/ask`) is scoped to one Node process; multi-instance horizontal scaling would allow per-instance rate-limit multiplication without Redis (`REDIS_URL`).
+  2. **Production Error Stack Hygiene (Good, verify `NODE_ENV=production`):** `errorHandler.js` suppresses `5xx` messages only when `NODE_ENV === 'production'`.
+  3. **Intermittent Gemini High-Demand `503` Spikes:** Live moderation safely fails closed (`503`) during upstream Gemini spikes, and live commentary worker retries up to `3` times with exponential backoff.
 
 ---
 
@@ -105,7 +105,6 @@ All suites ran cleanly without weakening or skipping any assertions:
 
 ## 9. Prioritized Fixes
 
-1. **P1 — Configure Valid `GEMINI_API_KEY` & Run Live Smoke Scripts:** Set `GEMINI_API_KEY` in `server/.env` and execute `node scripts/testModerationLive.js` and `node scripts/testCommentaryLive.js` to verify live Gemini moderation, commentary, and Ask-the-Match phrasing end-to-end.
-2. **P2 — Add Rate Limiting to Auth Endpoints (`/api/auth/login`, `/api/auth/signup`):** Reuse `createRateLimitMiddleware` (keyed by `req.ip` / email) to protect bcrypt hashing and login attempts.
-3. **P2 — Production Deployment Readiness (Day 5 Next):** Configure `NODE_ENV=production`, `CLIENT_URL`, non-5000 default port docs if needed, health/readiness DB check option, and Redis-backed rate limiting if scaling beyond 1 instance.
-4. **P3 — Optional Polish:** Include `batterName` and `bowlerName` in `formatBallBroadcast` (or keep documented Day 3 contract), pre-serialize `ball` JSON once per broadcast in `wsHub.js`, and remove unused Day 1 `demoMatches.js` / `DemoBanner.jsx` if no longer needed for history.
+1. **Completed in Day 5 Step 2:** Fixed Gemini `httpOptions.timeout >= 10000` minimum server deadline, verified live `testModerationLive.js` (`3/3`), fixed `claimDueJobs` deterministic `seq` ordering, and implemented configurable separate rate limiting for `/api/auth/login` and `/api/auth/signup` (`authRateLimit.test.js` `2/2`).
+2. **P2 — Production Deployment Readiness (Day 5 Next):** Configure `NODE_ENV=production`, `CLIENT_URL`, non-5000 port defaults on macOS, health/readiness DB check option, and Redis-backed rate limiting if scaling beyond 1 instance.
+3. **P3 — Optional Polish:** Include `batterName` and `bowlerName` in `formatBallBroadcast` (or keep documented Day 3 contract), pre-serialize `ball` JSON once per broadcast in `wsHub.js`, and remove unused Day 1 `demoMatches.js` / `DemoBanner.jsx` if no longer needed for history.

@@ -155,7 +155,7 @@ function createModerationService(options = {}) {
     if (!cachedClient || cachedApiKey !== trimmedKey) {
       cachedClient = new GoogleGenAI({
         apiKey: trimmedKey,
-        httpOptions: { timeout: timeoutMs },
+        httpOptions: { timeout: Math.max(timeoutMs, 10000) },
       });
       cachedApiKey = trimmedKey;
     }
@@ -194,7 +194,7 @@ function createModerationService(options = {}) {
             maxOutputTokens: 200,
             thinkingConfig: { thinkingBudget: 0 },
             abortSignal: controller.signal,
-            httpOptions: { timeout: timeoutMs },
+            httpOptions: { timeout: Math.max(timeoutMs, 10000) },
           },
         }),
         timeoutPromise,

@@ -64,6 +64,7 @@ async function startRealBackendProcess({ intervalMs = 3000 } = {}) {
       SIMULATOR_ENABLED: 'true',
       SIMULATOR_INTERVAL_MS: String(intervalMs),
       CLIENT_URL: 'http://localhost:5173',
+      AUTH_SIGNUP_RATE_LIMIT_MAX: '200',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

@@ -9,6 +9,10 @@ const { notFoundHandler, errorHandler } = require('./middleware/errorHandler');
 
 const app = express();
 
+if (env.nodeEnv === 'production' || env.trustProxy) {
+  app.set('trust proxy', 1);
+}
+
 app.use(helmet());
 app.use(
   cors({

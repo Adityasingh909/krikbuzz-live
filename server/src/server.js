@@ -79,6 +79,16 @@ async function startServer() {
   if (isStarting || server.listening) {
     return;
   }
+
+  const prodValidation = env.validateProductionEnv();
+  if (!prodValidation.valid) {
+    for (const errMsg of prodValidation.errors) {
+      console.error(`[Config] ${errMsg}`);
+    }
+    process.exit(1);
+    return;
+  }
+
   isStarting = true;
 
   let dbConnected = false;
@@ -100,8 +110,12 @@ async function startServer() {
   }
 
   server.listen(env.port, async () => {
+    const addressLabel =
+      env.nodeEnv === 'production'
+        ? `port ${env.port}`
+        : `http://localhost:${env.port}`;
     console.log(
-      `[Server] Krikbuzz Live API listening on http://localhost:${env.port} (${env.nodeEnv})`
+      `[Server] Krikbuzz Live API listening on ${addressLabel} (${env.nodeEnv})`
     );
 
     if (dbConnected && env.simulatorEnabled) {
@@ -138,10 +152,22 @@ async function shutdown(signal) {
   await closeWebSocketHub();
 
   if (server.listening) {
+    const forceTimer = setTimeout(async () => {
+      await disconnectDatabase();
+      process.exit(1);
+    }, 10000);
+    if (typeof forceTimer.unref === 'function') {
+      forceTimer.unref();
+    }
+
     server.close(async () => {
+      clearTimeout(forceTimer);
       await disconnectDatabase();
       process.exit(0);
     });
+    if (typeof server.closeIdleConnections === 'function') {
+      server.closeIdleConnections();
+    }
     return;
   }
 

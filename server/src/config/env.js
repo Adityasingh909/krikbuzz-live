@@ -63,13 +63,13 @@ const parsedModerationTimeout = Number(process.env.GEMINI_MODERATION_TIMEOUT_MS)
 const geminiModerationTimeoutMs =
   Number.isInteger(parsedModerationTimeout) && parsedModerationTimeout >= 20
     ? parsedModerationTimeout
-    : 4000;
+    : 8000;
 
 const parsedCommentaryTimeout = Number(process.env.GEMINI_COMMENTARY_TIMEOUT_MS);
 const geminiCommentaryTimeoutMs =
   Number.isInteger(parsedCommentaryTimeout) && parsedCommentaryTimeout >= 20
     ? parsedCommentaryTimeout
-    : 4000;
+    : 8000;
 
 const parsedCommentaryPollMs = Number(process.env.COMMENTARY_POLL_INTERVAL_MS);
 const commentaryPollIntervalMs =
@@ -106,9 +106,45 @@ const parsedAskTimeout = Number(process.env.GEMINI_ASK_TIMEOUT_MS);
 const geminiAskTimeoutMs =
   Number.isInteger(parsedAskTimeout) && parsedAskTimeout >= 20
     ? parsedAskTimeout
-    : 4000;
+    : 8000;
 
-const rawClientUrl = process.env.CLIENT_URL || 'http://localhost:5173';
+const parsedAuthLoginRateMax = Number(process.env.AUTH_LOGIN_RATE_LIMIT_MAX);
+const authLoginRateLimitMax =
+  Number.isInteger(parsedAuthLoginRateMax) && parsedAuthLoginRateMax > 0
+    ? parsedAuthLoginRateMax
+    : 10;
+
+const parsedAuthLoginRateWindow = Number(
+  process.env.AUTH_LOGIN_RATE_LIMIT_WINDOW_MS
+);
+const authLoginRateLimitWindowMs =
+  Number.isInteger(parsedAuthLoginRateWindow) && parsedAuthLoginRateWindow >= 100
+    ? parsedAuthLoginRateWindow
+    : 15 * 60 * 1000;
+
+const parsedAuthSignupRateMax = Number(process.env.AUTH_SIGNUP_RATE_LIMIT_MAX);
+const authSignupRateLimitMax =
+  Number.isInteger(parsedAuthSignupRateMax) && parsedAuthSignupRateMax > 0
+    ? parsedAuthSignupRateMax
+    : 10;
+
+const parsedAuthSignupRateWindow = Number(
+  process.env.AUTH_SIGNUP_RATE_LIMIT_WINDOW_MS
+);
+const authSignupRateLimitWindowMs =
+  Number.isInteger(parsedAuthSignupRateWindow) &&
+  parsedAuthSignupRateWindow >= 100
+    ? parsedAuthSignupRateWindow
+    : 15 * 60 * 1000;
+
+const parsedAuthRateMaxKeys = Number(process.env.AUTH_RATE_LIMIT_MAX_KEYS);
+const authRateLimitMaxKeys =
+  Number.isInteger(parsedAuthRateMaxKeys) && parsedAuthRateMaxKeys > 0
+    ? parsedAuthRateMaxKeys
+    : 10000;
+
+const rawClientUrlEnv = (process.env.CLIENT_URL || '').trim();
+const rawClientUrl = rawClientUrlEnv || 'http://localhost:5173';
 const clientUrls = rawClientUrl
   .split(',')
   .map((url) => url.trim())
@@ -116,9 +152,11 @@ const clientUrls = rawClientUrl
 
 const env = {
   nodeEnv: process.env.NODE_ENV || 'development',
+  trustProxy: process.env.TRUST_PROXY === 'true',
   port,
   clientUrl: clientUrls[0] || 'http://localhost:5173',
   clientUrls: clientUrls.length > 0 ? clientUrls : ['http://localhost:5173'],
+  hasExplicitClientUrl: Boolean(rawClientUrlEnv),
   databaseUrl: process.env.DATABASE_URL || '',
   jwtSecret: process.env.JWT_SECRET || '',
   jwtExpiresIn: process.env.JWT_EXPIRES_IN || '7d',
@@ -147,7 +185,41 @@ const env = {
   chatRateLimitMax,
   chatRateLimitWindowMs,
   chatRateLimitMaxKeys,
+  authLoginRateLimitMax,
+  authLoginRateLimitWindowMs,
+  authSignupRateLimitMax,
+  authSignupRateLimitWindowMs,
+  authRateLimitMaxKeys,
   redisUrl: process.env.REDIS_URL || '',
 };
+
+/**
+ * Validates required environment configuration for production startup without printing secret values.
+ */
+function validateProductionEnv(config = env) {
+  if (config.nodeEnv !== 'production') {
+    return { valid: true, errors: [] };
+  }
+
+  const errors = [];
+  if (!config.databaseUrl || !config.databaseUrl.trim()) {
+    errors.push('DATABASE_URL must be configured in production.');
+  }
+  if (!config.jwtSecret || config.jwtSecret.trim().length < 32) {
+    errors.push(
+      'JWT_SECRET must be configured with at least 32 characters in production.'
+    );
+  }
+  if (!config.hasExplicitClientUrl || config.clientUrls.length === 0) {
+    errors.push('CLIENT_URL must be explicitly configured in production.');
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+  };
+}
+
+env.validateProductionEnv = validateProductionEnv;
 
 module.exports = env;

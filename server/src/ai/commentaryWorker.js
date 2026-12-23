@@ -195,7 +195,7 @@ class CommentaryWorkerManager {
     return prisma.$transaction(async (tx) => {
       const claimed = await tx.$queryRaw`
         WITH candidate AS (
-          SELECT c.id
+          SELECT c.id, c."nextRunAt", c."createdAt", b.seq
           FROM "AICommentary" c
           INNER JOIN "Ball" b ON b.id = c."ballId"
           WHERE (
@@ -209,23 +209,35 @@ class CommentaryWorkerManager {
           )
             AND c.attempts < c."maxAttempts"
             AND (${this.matchId}::text IS NULL OR b."matchId" = ${this.matchId})
-          ORDER BY c."nextRunAt" ASC, c."createdAt" ASC
+          ORDER BY c."nextRunAt" ASC, c."createdAt" ASC, b.seq ASC
           LIMIT ${this.batchSize}
           FOR UPDATE OF c SKIP LOCKED
+        ),
+        updated AS (
+          UPDATE "AICommentary" target
+          SET
+            status = 'PROCESSING'::"AICommentaryStatus",
+            attempts = target.attempts + 1,
+            "lockedAt" = ${now},
+            "updatedAt" = ${now}
+          FROM candidate
+          WHERE target.id = candidate.id
+          RETURNING
+            target.id,
+            target."ballId",
+            target.attempts,
+            target."maxAttempts",
+            candidate."nextRunAt",
+            candidate."createdAt",
+            candidate.seq
         )
-        UPDATE "AICommentary" target
-        SET
-          status = 'PROCESSING'::"AICommentaryStatus",
-          attempts = target.attempts + 1,
-          "lockedAt" = ${now},
-          "updatedAt" = ${now}
-        FROM candidate
-        WHERE target.id = candidate.id
-        RETURNING
-          target.id,
-          target."ballId",
-          target.attempts,
-          target."maxAttempts"
+        SELECT
+          id,
+          "ballId",
+          attempts,
+          "maxAttempts"
+        FROM updated
+        ORDER BY "nextRunAt" ASC, "createdAt" ASC, seq ASC
       `;
 
       return claimed;
