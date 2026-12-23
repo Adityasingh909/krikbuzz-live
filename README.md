@@ -2,7 +2,7 @@
 
 A real-time cricket broadcast and match intelligence web application built for **India AI Open Round 2**.
 
-> **Status:** Day 3 Complete — PostgreSQL transactional cricket scoring engine, automatic demo match simulator, shared HTTP + native `ws` WebSocket broadcast hub with sequence replay & live handoff recovery, 50-client load verification, and real-time React Match Centre.
+> **Status:** Day 4 Complete — PostgreSQL transactional cricket scoring engine, automatic demo match simulator, shared HTTP + native `ws` WebSocket hub with sequence replay, over predictions & leaderboard, rate-limited fan chat with fail-closed Gemini moderation, durable outbox AI ball commentary, DB-grounded Ask the Match assistant, and full React Match Centre integration.
 
 ---
 
@@ -11,7 +11,7 @@ A real-time cricket broadcast and match intelligence web application built for *
 - **Frontend:** React 19, Vite 8, JavaScript, Tailwind CSS v4 (`@tailwindcss/vite`), React Router v7, Axios, Lucide React, Native browser WebSocket API
 - **Backend:** Node.js (`v26.12.0`), Express 5 (CommonJS), `http.createServer(app)`, Helmet, CORS, dotenv, Native WebSocket (`ws`), JWT (`jsonwebtoken`), `bcryptjs`
 - **Database:** PostgreSQL (`18.4`), Prisma ORM (`prisma` + `@prisma/client` + `@prisma/adapter-pg`), `pg`
-- **Upcoming (Day 4):** Gemini AI live ball commentary (`server/src/ai/`) and fan prediction/chat workflows
+- **AI Integration:** Google Gemini API (`@google/genai`, `gemini-2.5-flash`) for fail-closed chat moderation, asynchronous outbox ball commentary, and retrieval-grounded match Q&A
 
 ---
 
@@ -22,41 +22,42 @@ krikbuzz-live/
 ├── client/                              # React + Vite + Tailwind CSS v4 frontend
 │   ├── .env.example                     # Frontend API/WS URL template
 │   └── src/
-│       ├── components/                  # Navbar, Layout, LiveBadge, BallBadge
+│       ├── components/                  # Navbar, Layout, LiveBadge, BallBadge, PredictionPanel, LeaderboardCard, FanChatPanel, AskMatchPanel
 │       ├── hooks/
-│       │   └── useMatchSocket.js        # REST hydration + WS replay/reconnect hook
+│       │   └── useMatchSocket.js        # Single shared WS + REST hydration/replay/event multiplexer
 │       ├── pages/                       # HomePage, MatchCentrePage, LoginPage, SignupPage
 │       ├── services/
 │       │   └── api.js                   # Axios client, auth storage, WS URL builder
 │       └── utils/
-│           ├── scoreboardState.js       # Scoreboard state projection & dedup/gap logic
-│           └── scoreboardState.test.js  # Frontend unit tests
+│           ├── scoreboardState.js       # Scoreboard, commentary, chat merge & prediction lock helpers
+│           └── scoreboardState.test.js  # Frontend unit tests (5 tests)
 ├── server/                              # Node.js + Express 5 (CommonJS) + Prisma backend
 │   ├── .env.example                     # Backend environment variable template
 │   ├── prisma/
-│   │   ├── migrations/                  # Prisma PostgreSQL migrations
+│   │   ├── migrations/                  # Prisma PostgreSQL migrations (4 migrations)
 │   │   ├── schema.prisma                # PostgreSQL database schema
 │   │   └── seed.js                      # Idempotent demo match + optional ADMIN seeder
 │   ├── prisma.config.js                 # CommonJS Prisma CLI configuration
-│   ├── scripts/
-│   │   └── wsLoadTest.js                # 50-client WebSocket load & latency test runner
+│   ├── scripts/                         # wsLoadTest.js, testModerationLive.js, testCommentaryLive.js
 │   ├── src/
 │   │   ├── config/                      # env.js (dotenv) & prisma.js (pg.Pool + PrismaPg)
 │   │   ├── controllers/                 # healthController, authController, matchController
 │   │   ├── middleware/                  # authenticate, authorizeRole, validateRequest, errorHandler
 │   │   ├── routes/                      # healthRoutes, authRoutes, matchRoutes
-│   │   ├── services/                    # authService, matchService, scoringService
+│   │   ├── services/                    # authService, matchService, scoringService, predictionService, chatService
 │   │   ├── simulator/                   # MatchSimulatorManager (automatic & admin-controlled)
 │   │   ├── websocket/                   # WebSocketHub (/ws?matchId=...&since=...)
-│   │   ├── ai/                          # Reserved module for Day 4 Gemini commentary
-│   │   ├── utils/                       # AppError, jwt
+│   │   ├── ai/                          # moderationService, commentaryService, commentaryWorker, askMatchService
+│   │   ├── utils/                       # AppError, jwt, rateLimiter (bounded sliding window)
 │   │   ├── app.js                       # Express 5 application configuration
-│   │   └── server.js                    # http.createServer(app) + WS + Simulator lifecycle
-│   └── tests/                           # Automated Node test suites (62 tests / 14 suites)
+│   │   └── server.js                    # http.createServer(app) + WS + Simulator + CommentaryWorker
+│   └── tests/                           # Automated Node test suites (92 tests / 26 suites)
 ├── docs/
-│   ├── ARCHITECTURE.md                  # End-to-end Day 3 system & real-time architecture
-│   ├── DATABASE.md                      # PostgreSQL schema, ERD, indexes, and verification SQL
+│   ├── ARCHITECTURE.md                  # System components, scoring transactions, simulator, and replay handoff
+│   ├── DATABASE.md                      # PostgreSQL schema, ERD, constraints, and verification SQL
 │   ├── API.md                           # REST API & WebSocket protocol specification
+│   ├── PREDICTIONS.md                   # Prediction locking, scoring rules, and leaderboard API
+│   ├── ASK_MATCH.md                     # Retrieval-grounded Ask-the-Match assistant architecture
 │   ├── TESTING.md                       # Test suites, browser UI checks, and commands
 │   └── PERFORMANCE.md                   # 50-client WebSocket load test & latency report
 ├── DEVELOPMENT_LOG.md                   # Day-by-day engineering log
@@ -157,13 +158,13 @@ Open the Vite URL in your browser (default `http://localhost:5173`), sign up or 
 ## Verification & Documentation
 
 ```bash
-# Backend unit & integration tests (62 tests across 14 suites)
+# Backend unit & integration tests (92 tests across 26 suites)
 cd server && npm test
 
 # Backend 50-client WebSocket load test
 cd server && LOAD_TEST_PORT=5059 npm run loadtest
 
-# Frontend lint, unit tests, and production build
+# Frontend lint, unit tests (5 tests), and production build
 cd client && npm run lint && node --test src/utils/scoreboardState.test.js && npm run build
 ```
 
@@ -171,5 +172,7 @@ See:
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system components, scoring transactions, simulator, and replay handoff
 - [docs/DATABASE.md](docs/DATABASE.md) — PostgreSQL schema, ERD, constraints, and indexes
 - [docs/API.md](docs/API.md) — REST endpoints and `/ws` WebSocket specification
+- [docs/PREDICTIONS.md](docs/PREDICTIONS.md) — prediction locking, scoring rules, and leaderboard API
+- [docs/ASK_MATCH.md](docs/ASK_MATCH.md) — retrieval-grounded Q&A pipeline and anti-hallucination validation
 - [docs/TESTING.md](docs/TESTING.md) — complete automated and live browser test verification
 - [docs/PERFORMANCE.md](docs/PERFORMANCE.md) — 50-client load test benchmark and latency percentiles

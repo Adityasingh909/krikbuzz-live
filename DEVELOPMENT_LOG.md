@@ -110,3 +110,40 @@ Verified local toolchain before creating the monorepo:
 - Audited `scoringService`, `matchSimulator`, `wsHub`, REST/auth middleware, `.gitignore`/`.env` hygiene, and `client` state synchronization.
 - Fixed `server/tests/database.test.js` (`innings >= 1` and `=== currentInnings`) so seeded `demo` checks remain valid once live simulation advances `demo` into Innings 2.
 - Documented verified findings and added [`docs/TESTING.md`](docs/TESTING.md), updating [`README.md`](README.md), [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/API.md`](docs/API.md), [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md), and `DEVELOPMENT_LOG.md`.
+
+---
+
+## Day 4 — Predictions, Moderated Fan Chat, AI Commentary, Ask the Match, Frontend Integration & Audit (2026-12-23)
+
+### 1. Prediction Engine & Leaderboard (`server/src/services/predictionService.js`, `docs/PREDICTIONS.md`)
+- Applied migration `20261222193123_add_prediction_scored_at` adding `Prediction.scoredAt` for idempotent scoring.
+- Implemented `FAN`-only `POST /api/matches/:id/predictions`, `GET /api/matches/:id/predictions` (enriched with `actualRuns` / `actualBucket` for scored overs), and public `GET /api/matches/:id/leaderboard`.
+- Aligned `FOR UPDATE` row-locking order (`Match` -> `MatchState`) with `scoringService.js` so predictions lock deterministically when the first delivery of the target over commits and score atomically (`10` exact, `3` adjacent, `0` miss, including extras) when the 6th legal delivery commits.
+- Verified with `server/tests/prediction.test.js` (including concurrent duplicate/lock races, extras inclusion, rollback atomicity, and deterministic leaderboard tie-breaking).
+
+### 2. Realtime Fan Chat & Rate Limiting (`server/src/services/chatService.js`, `server/src/utils/rateLimiter.js`)
+- Implemented `POST /api/matches/:id/chat` (HTML/script sanitization, `<= 500` chars) and cursor-paginated chronological `GET /api/matches/:id/chat` without leaking private user fields.
+- Implemented `InMemorySlidingWindowStore` (`5` messages per `10s` per user, bounded LRU eviction `maxKeys = 10000`, `429` + `Retry-After` / `X-RateLimit-*` headers) and post-commit-only WebSocket `chat` broadcasting per `matchId`.
+- Verified with `server/tests/chat.test.js`.
+
+### 3. Fail-Closed AI Chat Moderation (`server/src/ai/moderationService.js`)
+- Integrated `@google/genai` (`gemini-2.5-flash`) with `Type.OBJECT` JSON schema (`ALLOW`/`BLOCK`, category, reason), untrusted JSON message isolation, `4000 ms` abort timeout, and strict backend schema validation.
+- Enforced fail-closed behavior (`422` for blocked harassment/threats/hate; `503` without persisting or broadcasting on provider timeout/outage/malformed JSON/missing key).
+- Verified with `server/tests/moderation.test.js` (deterministic mock tests) and `server/scripts/testModerationLive.js`.
+
+### 4. Asynchronous AI Ball-by-Ball Commentary (`server/src/ai/commentaryService.js`, `server/src/ai/commentaryWorker.js`)
+- Applied migration `20261222194419_add_commentary_job_fields` adding durable outbox columns (`attempts`, `maxAttempts`, `nextRunAt`, `lockedAt`, `lastError`, `updatedAt`) to `AICommentary`.
+- Enqueued `PENDING` jobs transactionally inside `applyDeliveryInTransaction` (`ON CONFLICT ("ballId") DO NOTHING`) so `ball` persistence and live `ball` broadcasts never block on Gemini.
+- Built `CommentaryWorkerManager` claiming jobs via PostgreSQL `FOR UPDATE OF c SKIP LOCKED`, with exponential backoff retries, stale `PROCESSING` recovery on restart, contradiction checks, and separate `commentary` / `commentary_status` WebSocket events.
+- Verified with `server/tests/commentary.test.js`.
+
+### 5. Retrieval-Grounded Ask the Match Assistant (`server/src/ai/askMatchService.js`, `docs/ASK_MATCH.md`)
+- Applied migration `20261222194808_add_ball_player_names` adding nullable `batterName`, `bowlerName`, and composite index `Ball_matchId_innings_batterName_idx`; updated `scoringService.js` and `matchSimulator.js` to record player identities.
+- Implemented `POST /api/matches/:id/ask` (`<= 300` chars, `10/min` rate limit, deterministic intent classifier, whitelisted parameterized Prisma/`$queryRaw` queries, contradiction/entity guard `validateAnswerAgainstFacts`, honest `EMPTY_MATCH`/`MISSING_DATA`/`UNSUPPORTED` refusals, and deterministic PostgreSQL fallback on timeout/error/contradiction/missing key).
+- Verified with `server/tests/askMatch.test.js` covering all 13 scenarios.
+
+### 6. Day 4 Frontend Integration & Final Audit (`client/`)
+- Extended `useMatchSocket` and `scoreboardState.js` to multiplex `ball`, `commentary`, `commentary_status`, `chat`, and `prediction_update` frames over the single shared `/ws` connection.
+- Added `FanChatPanel.jsx` and `AskMatchPanel.jsx`, upgraded `PredictionPanel.jsx` (current innings, lock status, disabled locked controls, results & points), `LeaderboardCard.jsx`, and `MatchCentrePage.jsx` (non-blocking AI commentary statuses + responsive layout), and removed stale Day 1 planned/upcoming placeholders.
+- Fixed duplicate `Enter` form submissions discovered during browser testing in `FanChatPanel.jsx`, `AskMatchPanel.jsx`, and `PredictionPanel.jsx`, and eliminated `oxlint` `react(set-state-in-effect)` warnings in `MatchCentrePage.jsx`.
+- Final verification: `client` lint `0` warnings/errors (`21` files), `scoreboardState.test.js` `5/5`, `vite build` clean, `server` `npm test` `92/92` (`26` suites), Prisma `4` migrations up to date, and Chromium E2E across `1440x900`, `768x1024`, and `390x844`.
