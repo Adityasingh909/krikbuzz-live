@@ -92,6 +92,61 @@ export async function fetchMatchBalls(matchId, since = 0) {
   return response.data;
 }
 
+export async function fetchMatchPredictions(matchId) {
+  const response = await api.get(
+    `/matches/${encodeURIComponent(matchId)}/predictions`
+  );
+  return response.data;
+}
+
+export async function submitMatchPrediction(matchId, { innings, over, bucket }) {
+  const response = await api.post(
+    `/matches/${encodeURIComponent(matchId)}/predictions`,
+    { innings, over, bucket }
+  );
+  return response.data;
+}
+
+export async function fetchMatchLeaderboard(matchId) {
+  const response = await api.get(
+    `/matches/${encodeURIComponent(matchId)}/leaderboard`
+  );
+  return response.data;
+}
+
+export async function fetchMatchChatHistory(
+  matchId,
+  { limit = 50, before = null } = {}
+) {
+  const params = { limit };
+  if (before) {
+    params.before = before;
+  }
+  const response = await api.get(
+    `/matches/${encodeURIComponent(matchId)}/chat`,
+    { params }
+  );
+  return response.data;
+}
+
+export async function postMatchChatMessage(matchId, text) {
+  const response = await api.post(
+    `/matches/${encodeURIComponent(matchId)}/chat`,
+    { text },
+    { timeout: 10000 }
+  );
+  return response.data;
+}
+
+export async function askMatchAssistant(matchId, question) {
+  const response = await api.post(
+    `/matches/${encodeURIComponent(matchId)}/ask`,
+    { question },
+    { timeout: 10000 }
+  );
+  return response.data;
+}
+
 /**
  * Builds the /ws?matchId=...&since=... WebSocket URL from VITE_WS_URL or VITE_API_URL.
  */

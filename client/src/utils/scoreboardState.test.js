@@ -2,8 +2,11 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyBallEventToLiveState,
+  applyCommentaryEventToBalls,
+  computeOverTargetState,
   formatBallBadge,
   formatOversFromLegalBalls,
+  mergeChatMessages,
 } from './scoreboardState.js';
 
 describe('Frontend Realtime Scoreboard Recovery & State Helpers', () => {
@@ -181,5 +184,102 @@ describe('Frontend Realtime Scoreboard Recovery & State Helpers', () => {
     const res = applyBallEventToLiveState(highState, makeBall(1));
     assert.equal(res.accepted, false);
     assert.equal(res.needsResetSync, true);
+  });
+
+  it('Updates ball commentary state non-blockingly for READY, PROCESSING, and FAILED WS events', () => {
+    const state = makeInitial();
+    const cache = new Map();
+    const next = applyBallEventToLiveState(
+      state,
+      makeBall(1, { batterRuns: 4, totalRuns: 4 }),
+      cache
+    ).next;
+
+    assert.equal(next.balls[0].aiCommentary.status, 'PENDING');
+
+    const proc = applyCommentaryEventToBalls(
+      next.balls,
+      { type: 'commentary_status', ballSeq: 1, status: 'PROCESSING' },
+      cache
+    );
+    assert.equal(proc.changed, true);
+    assert.equal(proc.balls[0].aiCommentary.status, 'PROCESSING');
+
+    const ready = applyCommentaryEventToBalls(
+      proc.balls,
+      {
+        type: 'commentary',
+        ballSeq: 1,
+        content: 'Crisp cover drive for four runs!',
+      },
+      cache
+    );
+    assert.equal(ready.changed, true);
+    assert.equal(ready.balls[0].aiCommentary.status, 'READY');
+    assert.equal(
+      ready.balls[0].aiCommentary.content,
+      'Crisp cover drive for four runs!'
+    );
+
+    // Late FAILED status never overwrites READY commentary
+    const lateFail = applyCommentaryEventToBalls(
+      ready.balls,
+      { type: 'commentary_status', ballSeq: 1, status: 'FAILED' },
+      cache
+    );
+    assert.equal(lateFail.changed, false);
+    assert.equal(lateFail.balls[0].aiCommentary.status, 'READY');
+  });
+
+  it('Deduplicates chat messages chronologically and computes authoritative prediction lock state', () => {
+    const merged = mergeChatMessages(
+      [
+        { id: 'm2', text: 'Second', createdAt: '2026-12-22T10:00:02Z' },
+        { id: 'm1', text: 'First', createdAt: '2026-12-22T10:00:01Z' },
+      ],
+      [
+        { id: 'm2', text: 'Second duplicate', createdAt: '2026-12-22T10:00:02Z' },
+        { id: 'm3', text: 'Third', createdAt: '2026-12-22T10:00:03Z' },
+      ]
+    );
+    assert.deepEqual(
+      merged.map((m) => m.id),
+      ['m1', 'm2', 'm3']
+    );
+
+    const openState = computeOverTargetState({
+      matchStatus: 'LIVE',
+      currentInnings: 1,
+      legalBalls: 2,
+      balls: [makeBall(1, { overNumber: 0 }), makeBall(2, { overNumber: 0 })],
+      predictions: [{ id: 'p1', innings: 1, over: 2, bucket: '6-10', points: 0 }],
+      targetInnings: 1,
+      targetOver: 3,
+    });
+    assert.equal(openState.isLocked, false);
+
+    const alreadyPredicted = computeOverTargetState({
+      matchStatus: 'LIVE',
+      currentInnings: 1,
+      legalBalls: 2,
+      balls: [makeBall(1, { overNumber: 0 })],
+      predictions: [{ id: 'p1', innings: 1, over: 2, bucket: '6-10', points: 0 }],
+      targetInnings: 1,
+      targetOver: 2,
+    });
+    assert.equal(alreadyPredicted.isLocked, true);
+    assert.equal(alreadyPredicted.lockState, 'ALREADY_PREDICTED');
+
+    const startedOver = computeOverTargetState({
+      matchStatus: 'LIVE',
+      currentInnings: 1,
+      legalBalls: 7,
+      balls: [makeBall(7, { overNumber: 1 })],
+      predictions: [],
+      targetInnings: 1,
+      targetOver: 2,
+    });
+    assert.equal(startedOver.isLocked, true);
+    assert.equal(startedOver.lockState, 'OVER_STARTED');
   });
 });

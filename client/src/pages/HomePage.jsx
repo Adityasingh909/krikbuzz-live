@@ -31,8 +31,8 @@ const PLATFORM_PILLARS = [
     icon: Sparkles,
     title: 'Gemini AI Match Analyst',
     description:
-      'Modular server/src/ai workspace reserved for tactical insights and momentum reads.',
-    badge: 'Upcoming',
+      'Live ball-by-ball AI commentary, fail-closed fan chat moderation, and DB-grounded match Q&A.',
+    badge: 'Live',
   },
 ];
 

@@ -6,19 +6,22 @@ import {
   fetchMatchById,
   getStoredAuth,
 } from '../services/api';
-import { applyBallEventToLiveState } from '../utils/scoreboardState';
+import {
+  applyBallEventToLiveState,
+  applyCommentaryEventToBalls,
+} from '../utils/scoreboardState';
 
 const WS_AUTH_PROTOCOL = 'krikbuzz-auth';
 const MAX_RECONNECT_DELAY_MS = 10000;
 
 /**
- * Reusable realtime match scoreboard hook:
- * - Fetches initial authoritative match & delivery history via REST.
- * - Connects to `/ws?matchId=<id>&since=<lastSeq>` when authenticated.
- * - Updates scoreboard projection on validated events while preserving backend truth.
- * - Ignores duplicates, detects sequence gaps, triggers replay, and reconnects safely.
+ * Single shared WebSocket + REST sync hook per match:
+ * - Fetches initial authoritative match & delivery history (including AI commentary states).
+ * - Connects ONE `/ws?matchId=<id>&since=<lastSeq>` socket when authenticated.
+ * - Handles `ball`, `commentary`, `commentary_status`, `chat`, and `prediction_update` frames.
+ * - Deduplicates deliveries, detects sequence gaps, replays missed balls, and reconnects cleanly.
  */
-export function useMatchSocket(matchId = 'demo') {
+export function useMatchSocket(matchId = 'demo', callbacks = {}) {
   const [liveState, setLiveState] = useState({
     match: null,
     balls: [],
@@ -29,7 +32,10 @@ export function useMatchSocket(matchId = 'demo') {
   const [wsStatus, setWsStatus] = useState('idle');
   const [wsError, setWsError] = useState('');
   const [reconnectAttempt, setReconnectAttempt] = useState(0);
-  const [token, setToken] = useState(() => getStoredAuth().token);
+  const [wsConnectCount, setWsConnectCount] = useState(0);
+  const [auth, setAuth] = useState(() => getStoredAuth());
+  const token = auth.token;
+  const user = auth.user;
 
   const liveStateRef = useRef({
     match: null,
@@ -37,6 +43,7 @@ export function useMatchSocket(matchId = 'demo') {
     lastSeq: 0,
   });
   const lastSeqRef = useRef(0);
+  const pendingCommentaryCacheRef = useRef(new Map());
   const wsRef = useRef(null);
   const reconnectTimerRef = useRef(null);
   const reconnectAttemptsRef = useRef(0);
@@ -44,9 +51,17 @@ export function useMatchSocket(matchId = 'demo') {
   const disposedRef = useRef(false);
   const manualTriggerRef = useRef(null);
 
+  const onChatMessageRef = useRef(callbacks.onChatMessage);
+  const onPredictionUpdateRef = useRef(callbacks.onPredictionUpdate);
+
+  useEffect(() => {
+    onChatMessageRef.current = callbacks.onChatMessage;
+    onPredictionUpdateRef.current = callbacks.onPredictionUpdate;
+  }, [callbacks.onChatMessage, callbacks.onPredictionUpdate]);
+
   useEffect(() => {
     const syncAuth = () => {
-      setToken(getStoredAuth().token);
+      setAuth(getStoredAuth());
     };
     window.addEventListener(AUTH_CHANGED_EVENT, syncAuth);
     window.addEventListener('storage', syncAuth);
@@ -70,12 +85,28 @@ export function useMatchSocket(matchId = 'demo') {
       return;
     }
 
-    const balls = Array.isArray(ballsRes?.balls) ? ballsRes.balls : [];
-    const maxSeq = balls.length > 0 ? balls[balls.length - 1].seq : 0;
+    const cache = pendingCommentaryCacheRef.current;
+    const rawBalls = Array.isArray(ballsRes?.balls) ? ballsRes.balls : [];
+    const mergedBalls = rawBalls.map((ball) => {
+      const cached = cache.get(ball.seq);
+      if (cached && ball.aiCommentary?.status !== 'READY') {
+        return {
+          ...ball,
+          aiCommentary: cached,
+        };
+      }
+      if (ball.aiCommentary?.status === 'READY') {
+        cache.set(ball.seq, ball.aiCommentary);
+      }
+      return ball;
+    });
+
+    const maxSeq =
+      mergedBalls.length > 0 ? mergedBalls[mergedBalls.length - 1].seq : 0;
 
     const nextState = {
       match: matchRes?.match || null,
-      balls,
+      balls: mergedBalls,
       lastSeq: maxSeq,
     };
 
@@ -89,6 +120,7 @@ export function useMatchSocket(matchId = 'demo') {
     disposedRef.current = false;
     lastSeqRef.current = 0;
     reconnectAttemptsRef.current = 0;
+    pendingCommentaryCacheRef.current = new Map();
     liveStateRef.current = { match: null, balls: [], lastSeq: 0 };
 
     if (!matchId) {
@@ -106,6 +138,7 @@ export function useMatchSocket(matchId = 'demo') {
           setError('');
           setWsError('');
           setReconnectAttempt(0);
+          setWsConnectCount(0);
         }
         return syncFromRest();
       })
@@ -199,6 +232,9 @@ export function useMatchSocket(matchId = 'demo') {
       }
       resyncInFlight = true;
       syncFromRest()
+        .then(() => {
+          onPredictionUpdateRef.current?.({ type: 'resync' });
+        })
         .catch(() => {})
         .finally(() => {
           resyncInFlight = false;
@@ -242,6 +278,7 @@ export function useMatchSocket(matchId = 'demo') {
         setReconnectAttempt(0);
         setWsError('');
         setWsStatus('connected');
+        setWsConnectCount((c) => c + 1);
       };
 
       socket.onmessage = (messageEvent) => {
@@ -252,18 +289,59 @@ export function useMatchSocket(matchId = 'demo') {
           return;
         }
 
+        if (!parsed || typeof parsed !== 'object') {
+          return;
+        }
+
+        if (parsed.type === 'chat' && parsed.message) {
+          onChatMessageRef.current?.(parsed.message);
+          return;
+        }
+
+        if (
+          parsed.type === 'commentary' ||
+          parsed.type === 'commentary_status'
+        ) {
+          const updated = applyCommentaryEventToBalls(
+            liveStateRef.current.balls,
+            parsed,
+            pendingCommentaryCacheRef.current
+          );
+          if (updated.changed) {
+            const nextState = {
+              ...liveStateRef.current,
+              balls: updated.balls,
+            };
+            liveStateRef.current = nextState;
+            setLiveState(nextState);
+          }
+          return;
+        }
+
+        if (parsed.type === 'prediction_update') {
+          onPredictionUpdateRef.current?.(parsed);
+          return;
+        }
+
         const outcome = applyBallEventToLiveState(
           liveStateRef.current,
-          parsed
+          parsed,
+          pendingCommentaryCacheRef.current
         );
 
         if (outcome.accepted) {
           liveStateRef.current = outcome.next;
           lastSeqRef.current = outcome.next.lastSeq;
           setLiveState(outcome.next);
+          if (outcome.overCompleted) {
+            onPredictionUpdateRef.current?.({ type: 'over_completed' });
+          }
         }
 
         if (outcome.needsResync || outcome.needsResetSync) {
+          if (outcome.needsResetSync) {
+            pendingCommentaryCacheRef.current.clear();
+          }
           triggerRestSync();
         } else if (outcome.needsReplay) {
           triggerImmediateReconnect('gap');
@@ -288,7 +366,6 @@ export function useMatchSocket(matchId = 'demo') {
           return;
         }
 
-        // Code 1008 / 401 policy failure shouldn't spin infinitely.
         if (closeEvent.code === 1008) {
           setWsError(closeEvent.reason || 'WebSocket connection closed by server.');
           setWsStatus('disconnected');
@@ -349,7 +426,9 @@ export function useMatchSocket(matchId = 'demo') {
     wsStatus: effectiveWsStatus,
     wsError,
     reconnectAttempt,
+    wsConnectCount,
     isAuthenticated: Boolean(token),
+    currentUser: user,
     refresh: syncFromRest,
     reconnect,
   };

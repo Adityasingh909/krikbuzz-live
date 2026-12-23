@@ -13,7 +13,7 @@ export default function Layout({ children }) {
         <div className="mx-auto flex max-w-7xl flex-col gap-2 px-4 py-5 text-xs text-slate-400 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
           <p>
             <span className="font-semibold text-white">Krikbuzz Live</span> —
-            Built for India AI Open Round 2 (Day 1 Foundation)
+            Built for India AI Open Round 2
           </p>
           <p className="text-slate-500">
             React • Vite • Express 5 • PostgreSQL • Prisma • WebSockets
