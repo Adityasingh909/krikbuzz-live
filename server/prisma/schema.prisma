@@ -26,6 +26,7 @@ enum InningsStatus {
 
 enum AICommentaryStatus {
   PENDING
+  PROCESSING
   READY
   FAILED
 }
@@ -95,6 +96,8 @@ model Ball {
   seq          Int
   overNumber   Int
   delivery     Int
+  batterName   String?
+  bowlerName   String?
   batterRuns   Int           @default(0)
   extras       Int           @default(0)
   extraType    String?
@@ -109,23 +112,26 @@ model Ball {
 
   @@unique([matchId, seq])
   @@index([matchId, innings, seq])
+  @@index([matchId, innings, batterName])
 }
 
 model Prediction {
-  id        String   @id @default(uuid())
+  id        String    @id @default(uuid())
   userId    String
   matchId   String
   innings   Int
   over      Int
   bucket    String
-  points    Int      @default(0)
-  createdAt DateTime @default(now())
+  points    Int       @default(0)
+  scoredAt  DateTime?
+  createdAt DateTime  @default(now())
 
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  match     Match    @relation(fields: [matchId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  match     Match     @relation(fields: [matchId], references: [id], onDelete: Cascade)
 
   @@unique([userId, matchId, innings, over])
   @@index([matchId, innings, over])
+  @@index([matchId, userId])
   @@index([userId])
 }
 
@@ -144,11 +150,20 @@ model ChatMessage {
 }
 
 model AICommentary {
-  id        String             @id @default(uuid())
-  ballId    String             @unique
-  content   String
-  status    AICommentaryStatus @default(PENDING)
-  createdAt DateTime           @default(now())
+  id          String             @id @default(uuid())
+  ballId      String             @unique
+  content     String             @default("")
+  status      AICommentaryStatus @default(PENDING)
+  attempts    Int                @default(0)
+  maxAttempts Int                @default(3)
+  nextRunAt   DateTime           @default(now())
+  lockedAt    DateTime?
+  lastError   String?
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @default(now()) @updatedAt
 
-  ball      Ball               @relation(fields: [ballId], references: [id], onDelete: Cascade)
+  ball        Ball               @relation(fields: [ballId], references: [id], onDelete: Cascade)
+
+  @@index([status, nextRunAt])
+  @@index([status, lockedAt])
 }

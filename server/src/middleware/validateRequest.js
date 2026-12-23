@@ -1,10 +1,19 @@
 const AppError = require('../utils/AppError');
 
+const { PREDICTION_BUCKETS } = require('../services/predictionService');
+const {
+  DEFAULT_CHAT_HISTORY_LIMIT,
+  MAX_CHAT_HISTORY_LIMIT,
+  sanitizeAndValidateChatText,
+} = require('../services/chatService');
+const { sanitizeAndValidateQuestion } = require('../ai/askMatchService');
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MATCH_ID_REGEX = /^[a-zA-Z0-9_-]{1,64}$/;
 const NON_NEGATIVE_INT_REGEX = /^\d+$/;
 const MAX_PG_INT4 = 2147483647;
 const VALID_SIMULATE_ACTIONS = new Set(['start', 'stop', 'status']);
+const VALID_PREDICTION_BUCKETS = new Set(PREDICTION_BUCKETS);
 
 function normalizeObjectBody(body) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) {
@@ -191,6 +200,127 @@ function validateSimulateBody(req) {
   return null;
 }
 
+function validatePredictionBody(req) {
+  const body = normalizeObjectBody(req.body);
+  if (!body) {
+    return { field: 'body', message: 'Request body must be a JSON object' };
+  }
+
+  if (!Number.isInteger(body.innings) || body.innings < 1 || body.innings > 2) {
+    return {
+      field: 'innings',
+      message: 'Innings must be an integer between 1 and 2',
+    };
+  }
+
+  if (!Number.isInteger(body.over) || body.over < 1 || body.over > 20) {
+    return {
+      field: 'over',
+      message: 'Over must be an integer between 1 and 20',
+    };
+  }
+
+  const bucket = typeof body.bucket === 'string' ? body.bucket.trim() : '';
+  if (!VALID_PREDICTION_BUCKETS.has(bucket)) {
+    return {
+      field: 'bucket',
+      message: `Bucket must be one of: ${PREDICTION_BUCKETS.join(', ')}`,
+    };
+  }
+
+  req.validatedPrediction = {
+    innings: body.innings,
+    over: body.over,
+    bucket,
+  };
+  return null;
+}
+
+function validateChatBody(req) {
+  const body = normalizeObjectBody(req.body);
+  if (!body) {
+    return { field: 'body', message: 'Request body must be a JSON object' };
+  }
+
+  try {
+    const cleanText = sanitizeAndValidateChatText(body.text);
+    req.validatedChat = { text: cleanText };
+    return null;
+  } catch (error) {
+    return {
+      field: 'text',
+      message: error.message,
+    };
+  }
+}
+
+function validateChatHistoryQuery(req) {
+  let limit = DEFAULT_CHAT_HISTORY_LIMIT;
+
+  if (req.query.limit !== undefined && req.query.limit !== '') {
+    if (Array.isArray(req.query.limit)) {
+      return {
+        field: 'limit',
+        message: 'Query parameter "limit" must be a single integer',
+      };
+    }
+    const rawLimit = String(req.query.limit).trim();
+    if (!NON_NEGATIVE_INT_REGEX.test(rawLimit)) {
+      return {
+        field: 'limit',
+        message: `Query parameter "limit" must be an integer between 1 and ${MAX_CHAT_HISTORY_LIMIT}`,
+      };
+    }
+    const parsedLimit = Number(rawLimit);
+    if (parsedLimit < 1 || parsedLimit > MAX_CHAT_HISTORY_LIMIT) {
+      return {
+        field: 'limit',
+        message: `Query parameter "limit" must be an integer between 1 and ${MAX_CHAT_HISTORY_LIMIT}`,
+      };
+    }
+    limit = parsedLimit;
+  }
+
+  let before = null;
+  if (req.query.before !== undefined && req.query.before !== '') {
+    if (Array.isArray(req.query.before)) {
+      return {
+        field: 'before',
+        message: 'Query parameter "before" must be a single message ID',
+      };
+    }
+    const rawBefore = String(req.query.before).trim();
+    if (rawBefore.length > 100) {
+      return {
+        field: 'before',
+        message: 'Query parameter "before" is too long',
+      };
+    }
+    before = rawBefore;
+  }
+
+  req.validatedChatQuery = { limit, before };
+  return null;
+}
+
+function validateAskBody(req) {
+  const body = normalizeObjectBody(req.body);
+  if (!body) {
+    return { field: 'body', message: 'Request body must be a JSON object' };
+  }
+
+  try {
+    const question = sanitizeAndValidateQuestion(body.question);
+    req.validatedAsk = { question };
+    return null;
+  } catch (error) {
+    return {
+      field: 'question',
+      message: error.message,
+    };
+  }
+}
+
 module.exports = {
   validateRequest,
   validateSignupBody,
@@ -198,4 +328,8 @@ module.exports = {
   validateMatchIdParam,
   validateBallsSinceQuery,
   validateSimulateBody,
+  validatePredictionBody,
+  validateChatBody,
+  validateChatHistoryQuery,
+  validateAskBody,
 };

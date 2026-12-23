@@ -1,5 +1,12 @@
 const AppError = require('../utils/AppError');
 const { requirePrismaClient } = require('../config/prisma');
+const {
+  fromBallOverNumber,
+  scoreCompletedOverInTransaction,
+} = require('./predictionService');
+const {
+  enqueueCommentaryJobInTransaction,
+} = require('../ai/commentaryWorker');
 
 const EXTRA_TYPES = Object.freeze({
   WIDE: 'WIDE',
@@ -15,6 +22,20 @@ const DEFAULT_MAX_INNINGS = 2;
 
 function isNonNegativeInt(value) {
   return Number.isInteger(value) && value >= 0;
+}
+
+function normalizeOptionalPlayerName(rawValue, fieldName) {
+  if (rawValue === undefined || rawValue === null) {
+    return null;
+  }
+  if (typeof rawValue !== 'string') {
+    throw new AppError(`${fieldName} must be a string`, 400);
+  }
+  const trimmed = rawValue.trim();
+  if (trimmed.length > 80) {
+    throw new AppError(`${fieldName} cannot exceed 80 characters`, 400);
+  }
+  return trimmed || null;
 }
 
 /**
@@ -248,6 +269,14 @@ async function applyDeliveryInTransaction(
   options = {}
 ) {
   const normalized = normalizeDelivery(deliveryInput);
+  const batterName = normalizeOptionalPlayerName(
+    deliveryInput.batterName,
+    'batterName'
+  );
+  const bowlerName = normalizeOptionalPlayerName(
+    deliveryInput.bowlerName,
+    'bowlerName'
+  );
   const maxInnings =
     options.maxInnings === undefined ? DEFAULT_MAX_INNINGS : options.maxInnings;
 
@@ -322,6 +351,8 @@ async function applyDeliveryInTransaction(
       seq,
       overNumber,
       delivery,
+      batterName,
+      bowlerName,
       batterRuns: normalized.batterRuns,
       extras: normalized.extras,
       extraType: normalized.extraType,
@@ -331,6 +362,8 @@ async function applyDeliveryInTransaction(
       wicketType: normalized.wicketType,
     },
   });
+
+  const commentaryJob = await enqueueCommentaryJobInTransaction(tx, ball.id);
 
   const updatedState = await tx.matchState.update({
     where: { matchId },
@@ -344,6 +377,15 @@ async function applyDeliveryInTransaction(
 
   let updatedMatchStatus = match.status === 'UPCOMING' ? 'LIVE' : match.status;
   let matchCompleted = false;
+  let predictionScoring = null;
+
+  if (nextScore.overCompleted) {
+    predictionScoring = await scoreCompletedOverInTransaction(tx, {
+      matchId,
+      innings: currentState.innings,
+      over: fromBallOverNumber(ball.overNumber),
+    });
+  }
 
   if (nextScore.inningsCompleted) {
     if (currentInningsRow) {
@@ -377,6 +419,8 @@ async function applyDeliveryInTransaction(
       overCompleted: nextScore.overCompleted,
       inningsCompleted: nextScore.inningsCompleted,
       matchCompleted,
+      predictionScoring,
+      commentaryJobId: commentaryJob ? commentaryJob.id : null,
     },
   };
 }

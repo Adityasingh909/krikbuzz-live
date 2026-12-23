@@ -8,11 +8,96 @@ const {
 } = require('../services/scoringService');
 const {
   broadcastBallEvent,
+  broadcastPredictionUpdateEvent,
   resetBroadcastMatchSequence,
 } = require('../websocket/wsHub');
+const { notifyCommentaryWorker } = require('../ai/commentaryWorker');
 
 const DEMO_MATCH_ID = 'demo';
 const WICKET_TYPES = ['CAUGHT', 'BOWLED', 'LBW', 'RUN_OUT', 'STUMPED'];
+
+const TEAM_BATTING_LINEUPS = Object.freeze({
+  India: [
+    'Rohit Sharma',
+    'Yashasvi Jaiswal',
+    'Virat Kohli',
+    'Suryakumar Yadav',
+    'Rishabh Pant',
+    'Hardik Pandya',
+    'Ravindra Jadeja',
+    'Axar Patel',
+    'Kuldeep Yadav',
+    'Jasprit Bumrah',
+    'Arshdeep Singh',
+  ],
+  Australia: [
+    'Travis Head',
+    'Mitchell Marsh',
+    'Steve Smith',
+    'Glenn Maxwell',
+    'Marcus Stoinis',
+    'Tim David',
+    'Matthew Wade',
+    'Pat Cummins',
+    'Mitchell Starc',
+    'Adam Zampa',
+    'Josh Hazlewood',
+  ],
+});
+
+const TEAM_BOWLING_ATTACKS = Object.freeze({
+  India: [
+    'Jasprit Bumrah',
+    'Arshdeep Singh',
+    'Hardik Pandya',
+    'Kuldeep Yadav',
+    'Ravindra Jadeja',
+  ],
+  Australia: [
+    'Mitchell Starc',
+    'Josh Hazlewood',
+    'Pat Cummins',
+    'Adam Zampa',
+    'Glenn Maxwell',
+  ],
+});
+
+function resolveSimulatedPlayers(inningsRow, stateRow) {
+  if (!inningsRow || !stateRow) {
+    return { batterName: null, bowlerName: null };
+  }
+  const battingLineup = TEAM_BATTING_LINEUPS[inningsRow.battingTeam] || [
+    `${inningsRow.battingTeam} Opener 1`,
+    `${inningsRow.battingTeam} Opener 2`,
+    `${inningsRow.battingTeam} Batter 3`,
+    `${inningsRow.battingTeam} Batter 4`,
+    `${inningsRow.battingTeam} Batter 5`,
+    `${inningsRow.battingTeam} Batter 6`,
+    `${inningsRow.battingTeam} Batter 7`,
+    `${inningsRow.battingTeam} Batter 8`,
+    `${inningsRow.battingTeam} Batter 9`,
+    `${inningsRow.battingTeam} Batter 10`,
+    `${inningsRow.battingTeam} Batter 11`,
+  ];
+  const bowlingAttack = TEAM_BOWLING_ATTACKS[inningsRow.bowlingTeam] || [
+    `${inningsRow.bowlingTeam} Bowler 1`,
+    `${inningsRow.bowlingTeam} Bowler 2`,
+    `${inningsRow.bowlingTeam} Bowler 3`,
+    `${inningsRow.bowlingTeam} Bowler 4`,
+    `${inningsRow.bowlingTeam} Bowler 5`,
+  ];
+
+  const wickets = stateRow.wickets || 0;
+  const legalBalls = stateRow.legalBalls || 0;
+  const batterIdx =
+    wickets === 0 ? legalBalls % 2 : Math.min(10, wickets + (legalBalls % 2));
+  const overIdx = Math.floor(legalBalls / 6);
+
+  return {
+    batterName: battingLineup[batterIdx % battingLineup.length],
+    bowlerName: bowlingAttack[overIdx % bowlingAttack.length],
+  };
+}
 
 function pickRandom(items, randomFn = Math.random) {
   return items[Math.floor(randomFn() * items.length)];
@@ -75,6 +160,7 @@ async function resetCompletedDemoMatch(matchId) {
   const prisma = requirePrismaClient();
 
   await prisma.$transaction(async (tx) => {
+    await tx.prediction.deleteMany({ where: { matchId } });
     await tx.ball.deleteMany({ where: { matchId } });
     await tx.innings.deleteMany({ where: { matchId } });
 
@@ -124,7 +210,11 @@ class MatchSimulatorManager {
     this.defaultIntervalMs =
       deps.defaultIntervalMs || env.simulatorIntervalMs;
     this.onBallRecorded = deps.onBallRecorded || broadcastBallEvent;
+    this.onPredictionScored =
+      deps.onPredictionScored || broadcastPredictionUpdateEvent;
     this.onMatchReset = deps.onMatchReset || resetBroadcastMatchSequence;
+    this.onCommentaryNotify =
+      deps.onCommentaryNotify || notifyCommentaryWorker;
     this.logger = deps.logger || console;
   }
 
@@ -366,7 +456,34 @@ class MatchSimulatorManager {
         return;
       }
 
-      const deliveryInput = entry.deliveryGenerator();
+      const deliveryInput = { ...entry.deliveryGenerator() };
+      if (
+        deliveryInput.batterName === undefined ||
+        deliveryInput.bowlerName === undefined
+      ) {
+        const [activeState, activeInnings] = await Promise.all([
+          prisma.matchState.findUnique({
+            where: { matchId: entry.matchId },
+            select: { innings: true, wickets: true, legalBalls: true },
+          }),
+          prisma.innings.findUnique({
+            where: {
+              matchId_inningsNumber: {
+                matchId: entry.matchId,
+                inningsNumber: match.currentInnings,
+              },
+            },
+            select: { battingTeam: true, bowlingTeam: true },
+          }),
+        ]);
+        const players = resolveSimulatedPlayers(activeInnings, activeState);
+        if (deliveryInput.batterName === undefined) {
+          deliveryInput.batterName = players.batterName;
+        }
+        if (deliveryInput.bowlerName === undefined) {
+          deliveryInput.bowlerName = players.bowlerName;
+        }
+      }
       const scoringOptions = {};
       if (entry.maxOvers !== undefined) {
         scoringOptions.maxOvers = entry.maxOvers;
@@ -391,6 +508,14 @@ class MatchSimulatorManager {
       entry.lastTickAt = new Date().toISOString();
 
       this.onBallRecorded(result.ball);
+      this.onCommentaryNotify();
+      if (result.events.overCompleted && result.events.predictionScoring) {
+        this.onPredictionScored(entry.matchId, {
+          innings: result.events.predictionScoring.innings,
+          over: result.events.predictionScoring.over,
+          scored: true,
+        });
+      }
 
       this.log('info', 'Recorded simulated delivery', {
         matchId: entry.matchId,
