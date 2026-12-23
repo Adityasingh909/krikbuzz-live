@@ -116,6 +116,48 @@ function formatBallBroadcast(ball) {
   };
 }
 
+function formatChatBroadcast(message) {
+  return {
+    type: 'chat',
+    message: {
+      id: message.id,
+      userId: message.userId,
+      name: message.name,
+      text: message.text,
+      createdAt:
+        message.createdAt instanceof Date
+          ? message.createdAt.toISOString()
+          : message.createdAt,
+    },
+  };
+}
+
+function formatCommentaryBroadcast({ ballSeq, content }) {
+  return {
+    type: 'commentary',
+    ballSeq,
+    content,
+  };
+}
+
+function formatCommentaryStatusBroadcast({ ballSeq, status }) {
+  return {
+    type: 'commentary_status',
+    ballSeq,
+    status,
+  };
+}
+
+function formatPredictionUpdateBroadcast({ matchId, innings, over, scored = false }) {
+  return {
+    type: 'prediction_update',
+    matchId,
+    innings,
+    over,
+    scored,
+  };
+}
+
 class WebSocketHub {
   constructor(options = {}) {
     this.clientsByMatch = new Map();
@@ -658,6 +700,143 @@ class WebSocketHub {
     return deliveredCount;
   }
 
+  /**
+   * Broadcasts an already-serialized JSON payload to open subscribers of `matchId`.
+   */
+  broadcastSerialized(matchId, eventLabel, meta, serialized) {
+    if (!matchId || !serialized) {
+      return 0;
+    }
+
+    const clients = this.clientsByMatch.get(matchId);
+    if (!clients || clients.size === 0) {
+      return 0;
+    }
+
+    let deliveredCount = 0;
+
+    for (const ws of Array.from(clients)) {
+      if (ws.isClosed || ws.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+
+      if (ws.bufferedAmount > this.maxBufferedBytes) {
+        this.log(
+          'warn',
+          `Slow client exceeded bufferedAmount during ${eventLabel} broadcast; closing`,
+          {
+            matchId,
+            bufferedAmount: ws.bufferedAmount,
+          }
+        );
+        ws.close(1008, 'Slow consumer');
+        continue;
+      }
+
+      try {
+        ws.send(serialized, (err) => {
+          if (err && !ws.isClosed) {
+            this.log('warn', `Failed sending ${eventLabel} event to client`, {
+              matchId,
+              ...meta,
+              error: err.message,
+            });
+          }
+        });
+        deliveredCount += 1;
+      } catch (error) {
+        this.log('warn', `Synchronous ${eventLabel} send failure for client`, {
+          matchId,
+          ...meta,
+          error: error.message,
+        });
+      }
+    }
+
+    return deliveredCount;
+  }
+
+  /**
+   * Broadcasts an already-persisted chat message to open WebSocket subscribers of `matchId`.
+   */
+  broadcastChat(matchId, message) {
+    if (!matchId || !message || !message.id) {
+      return 0;
+    }
+    const serialized = JSON.stringify(formatChatBroadcast(message));
+    return this.broadcastSerialized(
+      matchId,
+      'chat',
+      { messageId: message.id },
+      serialized
+    );
+  }
+
+  /**
+   * Broadcasts persisted AI ball commentary to open WebSocket subscribers of `matchId`.
+   */
+  broadcastCommentary(matchId, payload) {
+    if (
+      !matchId ||
+      !payload ||
+      !Number.isInteger(payload.ballSeq) ||
+      !payload.content
+    ) {
+      return 0;
+    }
+    const serialized = JSON.stringify(formatCommentaryBroadcast(payload));
+    return this.broadcastSerialized(
+      matchId,
+      'commentary',
+      { ballSeq: payload.ballSeq },
+      serialized
+    );
+  }
+
+  /**
+   * Broadcasts commentary lifecycle status (`PROCESSING` / `FAILED`) to open WebSocket subscribers.
+   */
+  broadcastCommentaryStatus(matchId, payload) {
+    if (
+      !matchId ||
+      !payload ||
+      !Number.isInteger(payload.ballSeq) ||
+      !payload.status
+    ) {
+      return 0;
+    }
+    const serialized = JSON.stringify(formatCommentaryStatusBroadcast(payload));
+    return this.broadcastSerialized(
+      matchId,
+      'commentary_status',
+      { ballSeq: payload.ballSeq, status: payload.status },
+      serialized
+    );
+  }
+
+  /**
+   * Broadcasts prediction or over-scoring notifications so UI panels refresh cleanly.
+   */
+  broadcastPredictionUpdate(matchId, payload = {}) {
+    if (!matchId) {
+      return 0;
+    }
+    const serialized = JSON.stringify(
+      formatPredictionUpdateBroadcast({
+        matchId,
+        innings: payload.innings ?? null,
+        over: payload.over ?? null,
+        scored: Boolean(payload.scored),
+      })
+    );
+    return this.broadcastSerialized(
+      matchId,
+      'prediction_update',
+      { matchId },
+      serialized
+    );
+  }
+
   async close() {
     this.isClosing = true;
 
@@ -705,9 +884,21 @@ module.exports = {
   WebSocketHub,
   defaultWsHub,
   formatBallBroadcast,
+  formatChatBroadcast,
+  formatCommentaryBroadcast,
+  formatCommentaryStatusBroadcast,
+  formatPredictionUpdateBroadcast,
   attachWebSocketHub: (httpServer) => defaultWsHub.attach(httpServer),
   closeWebSocketHub: () => defaultWsHub.close(),
   broadcastBallEvent: (ball) => defaultWsHub.broadcastBall(ball),
+  broadcastChatMessage: (matchId, message) =>
+    defaultWsHub.broadcastChat(matchId, message),
+  broadcastCommentaryEvent: (matchId, payload) =>
+    defaultWsHub.broadcastCommentary(matchId, payload),
+  broadcastCommentaryStatusEvent: (matchId, payload) =>
+    defaultWsHub.broadcastCommentaryStatus(matchId, payload),
+  broadcastPredictionUpdateEvent: (matchId, payload) =>
+    defaultWsHub.broadcastPredictionUpdate(matchId, payload),
   resetBroadcastMatchSequence: (matchId) =>
     defaultWsHub.resetMatchSequence(matchId),
 };

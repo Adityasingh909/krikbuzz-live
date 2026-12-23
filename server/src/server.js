@@ -13,6 +13,10 @@ const {
   attachWebSocketHub,
   closeWebSocketHub,
 } = require('./websocket/wsHub');
+const {
+  startCommentaryWorker,
+  stopCommentaryWorker,
+} = require('./ai/commentaryWorker');
 
 // Create an explicit Node HTTP server so `ws` shares the exact same port.
 const server = http.createServer(app);
@@ -65,6 +69,7 @@ server.on('error', async (error) => {
   }
 
   await stopAllSimulators();
+  await stopCommentaryWorker();
   await closeWebSocketHub();
   await disconnectDatabase();
   process.exit(1);
@@ -108,6 +113,16 @@ async function startServer() {
         );
       }
     }
+
+    if (dbConnected && env.commentaryWorkerEnabled) {
+      try {
+        await startCommentaryWorker();
+      } catch (error) {
+        console.warn(
+          `[CommentaryWorker] Auto-start skipped due to error: ${error.message}`
+        );
+      }
+    }
   });
 }
 
@@ -119,6 +134,7 @@ async function shutdown(signal) {
   console.log(`[Server] Received ${signal}. Shutting down gracefully...`);
 
   await stopAllSimulators();
+  await stopCommentaryWorker();
   await closeWebSocketHub();
 
   if (server.listening) {

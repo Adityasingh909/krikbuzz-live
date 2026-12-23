@@ -72,6 +72,14 @@ async function getMatchBalls(matchId, since = 0) {
       matchId,
       seq: { gt: since },
     },
+    include: {
+      aiCommentary: {
+        select: {
+          status: true,
+          content: true,
+        },
+      },
+    },
     orderBy: { seq: 'asc' },
   });
 
